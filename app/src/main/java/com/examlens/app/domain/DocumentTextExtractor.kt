@@ -22,7 +22,19 @@ import java.util.zip.ZipInputStream
 data class ImportedDocument(
     val displayName: String,
     val rawText: String = "",
-    val pageBitmaps: List<Bitmap> = emptyList()
+    val pageBitmaps: List<Bitmap> = emptyList(),
+    val isJsonBackup: Boolean = false,
+    val isPdf: Boolean = false
+)
+
+data class StreamedPdfResult(
+    val displayName: String,
+    val totalPages: Int,
+    val processedPages: Int,
+    val ocrPages: List<OcrPageResult>,
+    val fullText: String,
+    val savedPagePaths: List<String>,
+    val previewBitmaps: List<Bitmap> // kept only when <= 6 pages for AI vision
 )
 
 class DocumentTextExtractor(private val context: Context) {
@@ -53,12 +65,132 @@ class DocumentTextExtractor(private val context: Context) {
         ImportedDocument(displayName = name, pageBitmaps = bitmaps)
     }
 
+    fun isPdfUri(uri: Uri): Boolean {
+        val displayName = queryDisplayName(uri)?.lowercase().orEmpty()
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        return mime == "application/pdf" || displayName.endsWith(".pdf")
+    }
+
+    fun isJsonUri(uri: Uri): Boolean {
+        val displayName = queryDisplayName(uri)?.lowercase().orEmpty()
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        return mime == "application/json" || displayName.endsWith(".json")
+    }
+
+    fun isZipUri(uri: Uri): Boolean {
+        val displayName = queryDisplayName(uri)?.lowercase().orEmpty()
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        return mime == "application/zip" ||
+            mime == "application/x-zip-compressed" ||
+            displayName.endsWith(".zip") ||
+            displayName.endsWith(".sqbackup")
+    }
+
+    suspend fun readPlainText(uri: Uri): String = withContext(Dispatchers.IO) {
+        extractPlainText(uri)
+    }
+
+    /**
+     * Memory-safe streaming PDF processor: renders ONE page at a time, runs ML Kit OCR on it,
+     * saves the JPEG to disk, and immediately recycles the bitmap (supports up to 60 pages with ~8MB RAM!).
+     */
+    suspend fun processPdfStreaming(
+        uri: Uri,
+        ocrEngine: OcrEngine,
+        maxPages: Int = 100,
+        onProgress: (current: Int, total: Int) -> Unit
+    ): StreamedPdfResult = withContext(Dispatchers.IO) {
+        val displayName = queryDisplayName(uri) ?: "匯入PDF考卷"
+        val tempFile = File(context.cacheDir, "temp_import_${System.currentTimeMillis()}.pdf")
+        val batchDir = File(context.filesDir, "exam_sources/pdf_${System.currentTimeMillis()}").apply { mkdirs() }
+
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+            } ?: error("無法讀取 PDF 檔案串流（請確認檔案存在於本機）")
+
+            if (tempFile.length() == 0L) error("PDF 檔案大小為 0，無法解析")
+
+            val pfd = android.os.ParcelFileDescriptor.open(
+                tempFile,
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY
+            )
+            pfd.use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    val totalPages = renderer.pageCount
+                    if (totalPages <= 0) error("PDF 中沒有任何頁面")
+                    val count = minOf(totalPages, maxPages)
+
+                    val ocrPages = mutableListOf<OcrPageResult>()
+                    val texts = mutableListOf<String>()
+                    val savedPaths = mutableListOf<String>()
+                    val previewBitmaps = mutableListOf<Bitmap>()
+                    val keepBitmapsForVision = count <= 6
+
+                    for (i in 0 until count) {
+                        onProgress(i + 1, count)
+                        val bitmap = renderer.openPage(i).use { page ->
+                            val targetMax = if (count > 10) 1600f else 1900f
+                            val scale = (targetMax / maxOf(page.width, page.height).coerceAtLeast(1))
+                                .coerceIn(1.2f, 2.5f)
+                            val width = (page.width * scale).toInt().coerceAtLeast(1)
+                            val height = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            val canvas = Canvas(bmp)
+                            canvas.drawColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            bmp
+                        }
+
+                        // Save page JPEG to disk for source preview
+                        val outFile = File(batchDir, "page_${i + 1}.jpg")
+                        FileOutputStream(outFile).use { fos ->
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                        }
+                        savedPaths.add(outFile.absolutePath)
+
+                        // OCR this single page immediately
+                        val singleDoc = ocrEngine.recognizeBitmapsWithBoxes(listOf(bitmap))
+                        val pageRes = singleDoc.pages.firstOrNull()?.copy(pageIndex = i)
+                        if (pageRes != null) {
+                            ocrPages.add(pageRes)
+                            if (pageRes.text.isNotBlank()) texts.add(pageRes.text)
+                        }
+
+                        if (keepBitmapsForVision) {
+                            previewBitmaps.add(bitmap)
+                        } else {
+                            bitmap.recycle()
+                        }
+                    }
+
+                    StreamedPdfResult(
+                        displayName = displayName,
+                        totalPages = totalPages,
+                        processedPages = count,
+                        ocrPages = ocrPages,
+                        fullText = texts.joinToString("\n\n"),
+                        savedPagePaths = savedPaths,
+                        previewBitmaps = previewBitmaps
+                    )
+                }
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
+
     suspend fun loadFile(uri: Uri): ImportedDocument = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(uri) ?: "匯入文件"
         val mime = context.contentResolver.getType(uri)?.lowercase() ?: ""
         val lowerName = displayName.lowercase()
 
         when {
+            mime == "application/json" || lowerName.endsWith(".json") -> {
+                val text = extractPlainText(uri)
+                ImportedDocument(displayName = displayName, rawText = text, isJsonBackup = true)
+            }
+
             mime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") ||
                 lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> {
                 val bmp = decodeScaledBitmap(uri, maxDimension = 2400)
@@ -69,8 +201,7 @@ class DocumentTextExtractor(private val context: Context) {
             }
 
             mime == "application/pdf" || lowerName.endsWith(".pdf") -> {
-                val bitmaps = renderPdfToBitmaps(uri, maxPages = 12)
-                ImportedDocument(displayName = displayName, pageBitmaps = bitmaps)
+                ImportedDocument(displayName = displayName, isPdf = true)
             }
 
             lowerName.endsWith(".docx") ||

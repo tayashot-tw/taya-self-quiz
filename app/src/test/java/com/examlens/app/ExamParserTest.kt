@@ -134,4 +134,66 @@ class ExamParserTest {
         assertEquals("A,C,D", result.questions[2].correctAnswer)
         assertEquals(5, result.questions[2].options.size)
     }
+
+    @Test
+    fun parsesOwnExportedPdfFormatWithAllFiveTypesAndAnswers() {
+        val exportedPage1 = """
+            班用機槍 （含參考解答）
+            科目：5.56公厘班用機槍射擊教範　｜　共 5 題　｜　匯出時間：2026/12/26 12:00　｜　姓名：____________　得分：______
+
+            1. 【是非題】 CLP三合一用油不可塗於握把上。
+            (   ) 正確 (O)　　　(   ) 錯誤 (X)
+            ▶ 參考答案：O
+
+            2. 【單選題】 瓦斯調節器調至〔N〕處每分鐘可射擊？
+            (A) 700至850發
+            (B) 750至800發
+            (C) 500至600發
+            ▶ 參考答案：A
+            解析：一般射速為每分鐘 700 至 850 發。
+        """.trimIndent()
+
+        val exportedPage2 = """
+            3. 【多選題】 下列哪些屬於常見再生能源？
+            [  ] (A) 太陽能
+            [  ] (B) 燃煤
+            [  ] (C) 風力
+            ▶ 參考答案：A,C
+
+            4. 【填充題】 水在一大氣壓下的沸點是 ____ 度C。
+            作答：________________________________________
+            ▶ 參考答案：100
+
+            5. 【問答題】 請簡述造成滑機的主要原因？
+            作答區：
+            ▶ 參考答案：擊發阻鐵折斷或磨損。
+        """.trimIndent()
+
+        assertTrue(ExamParser.isExportedExamFormat(exportedPage1))
+        assertTrue(!ExamParser.isLikelyStandaloneAnswerKeyPage(exportedPage1))
+
+        val parsed = ExamParser.parsePages(listOf(exportedPage1, exportedPage2), fallbackTitle = "匯入考卷")
+        assertEquals("班用機槍", parsed.suggestedTitle)
+        assertEquals(5, parsed.questions.size)
+
+        assertEquals(QuestionType.TRUE_FALSE, parsed.questions[0].type)
+        assertEquals("O", parsed.questions[0].correctAnswer)
+        assertTrue(!parsed.questions[0].prompt.contains("正確 (O)"))
+
+        assertEquals(QuestionType.MULTIPLE_CHOICE, parsed.questions[1].type)
+        assertEquals(3, parsed.questions[1].options.size)
+        assertEquals("A", parsed.questions[1].correctAnswer)
+        assertTrue(parsed.questions[1].explanation.contains("700"))
+
+        assertEquals(QuestionType.MULTI_SELECT, parsed.questions[2].type)
+        assertEquals(3, parsed.questions[2].options.size)
+        assertEquals("A,C", parsed.questions[2].correctAnswer)
+
+        assertEquals(QuestionType.FILL_IN_BLANK, parsed.questions[3].type)
+        assertEquals("100", parsed.questions[3].correctAnswer)
+        assertTrue(!parsed.questions[3].prompt.contains("作答："))
+
+        assertEquals(QuestionType.SHORT_ANSWER, parsed.questions[4].type)
+        assertTrue(parsed.questions[4].correctAnswer.contains("擊發阻鐵"))
+    }
 }

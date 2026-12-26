@@ -287,7 +287,7 @@ fun ScanImportScreen(
                 ) {
                     ImportTile(
                         title = "選取文件",
-                        desc = "PDF / Word / TXT",
+                        desc = "PDF / Word / TXT / 備份",
                         icon = Icons.Rounded.Description,
                         color = FillAmber,
                         bg = FillAmberBg,
@@ -298,6 +298,9 @@ fun ScanImportScreen(
                                     "application/pdf",
                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                     "text/plain",
+                                    "application/zip",
+                                    "application/x-zip-compressed",
+                                    "application/json",
                                     "image/*"
                                 )
                             )

@@ -7,6 +7,7 @@ import com.examlens.app.data.repository.ExamRepository
 import com.examlens.app.domain.AiExamService
 import com.examlens.app.domain.AutoGrader
 import com.examlens.app.domain.DocumentTextExtractor
+import com.examlens.app.domain.ExamBackupManager
 import com.examlens.app.domain.ExamPdfExporter
 import com.examlens.app.domain.OcrEngine
 
@@ -27,6 +28,8 @@ class ExamLensApp : Application() {
         private set
     lateinit var pdfExporter: ExamPdfExporter
         private set
+    lateinit var backupManager: ExamBackupManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -38,5 +41,6 @@ class ExamLensApp : Application() {
         aiExamService = AiExamService()
         autoGrader = AutoGrader(aiExamService)
         pdfExporter = ExamPdfExporter(this)
+        backupManager = ExamBackupManager(this, repository)
     }
 }

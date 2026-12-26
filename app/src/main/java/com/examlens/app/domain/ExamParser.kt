@@ -37,12 +37,22 @@ object ExamParser {
         """^\s*(?:[（(]\s*([OX○╳✓✗對錯TFtfA-Ea-e1-4,，、]+)?\s*[）)]\s*)?(?:第\s*)?(\d{1,3})\s*[.、．)）]\s*(.+)$"""
     )
     private val leadingBracketAnswerRegex = Regex("""^[（(]\s*([OX○╳✓✗對錯TFtfA-Ea-e,，、]+)\s*[）)]\s*""")
-    private val inlineAnswerRegex = Regex("""(?:【?答案】?|【?解答】?|【?正解】?|Ans\.?|Answer)\s*[:：]?\s*(.+)""", RegexOption.IGNORE_CASE)
-    private val inlineExplanationRegex = Regex("""(?:【?解析】?|【?詳解】?|說明|Explanation)\s*[:：]?\s*(.+)""", RegexOption.IGNORE_CASE)
-    private val optionLineRegex = Regex("""^\s*[（(]?([A-Ea-eＡ-Ｅ])[）).、．:\s]\s*(.+)$""")
+    private val inlineAnswerRegex = Regex("""^[▶►▸▷>◆■•·\-\s]*(?:【?參考答案】?|【?標準答案】?|【?答案】?|【?解答】?|【?正解】?|Ans\.?|Answer)\s*[:：]?\s*(.+)""", RegexOption.IGNORE_CASE)
+    private val inlineExplanationRegex = Regex("""^[▶►▸▷>•·\-\s]*(?:【?解析】?|【?詳解】?|說明|Explanation)\s*[:：]?\s*(.+)""", RegexOption.IGNORE_CASE)
+    private val optionLineRegex = Regex("""^\s*(?:(?:\[\s*\]|[□☐口])\s*)?[（(]?([A-Ea-eＡ-Ｅ])[）).、．:\s]\s*(.+)$""")
     private val numericOptionLineRegex = Regex("""^\s*[（(]([1-5])[）)]\s*(.+)$""")
     private val blankMarkerRegex = Regex("""(_{2,}|＿{2,}|（\s{1,}）|\(\s{1,}\)|\[\s{1,}\])""")
     private val inlineMultiCueRegex = Regex("""([（(【\[](?:多選|複選|可複選|複選題)[）)】\]]|複選題|多選題|選出所有|哪些正確|何者皆正確)""")
+    private val inlineTypeTagRegex = Regex("""^【(是非題|選擇題|單選題|多選題|複選題|填充題|問答題)】\s*""")
+    private val exportedBoilerplateRegex = Regex("""^(?:[（(]\s*[）)]\s*正確\s*[（(][O0○][）)]|作答[:：]\s*[_＿]{3,}|作答區[:：]?|科目[:：].*共\s*\d+\s*題|匯出時間[:：].*|姓名[:：]\s*[_＿]{2,}).*$""")
+
+    /**
+     * Returns true when OCR/text looks like an exam paper previously exported by our own PDF exporter.
+     */
+    fun isExportedExamFormat(rawText: String): Boolean {
+        val tagHits = Regex("""【(?:是非題|選擇題|單選題|多選題|填充題|問答題)】""").findAll(rawText).count()
+        return tagHits >= 2
+    }
 
     /**
      * Parses multiple pages (e.g. multiple photos where some photos are questions and another photo
@@ -86,6 +96,7 @@ object ExamParser {
      * Determines whether a page is primarily a standalone answer key / answer grid rather than full questions.
      */
     fun isLikelyStandaloneAnswerKeyPage(rawText: String): Boolean {
+        if (isExportedExamFormat(rawText)) return false
         val norm = normalizeFullWidthAlphaNum(rawText).trim()
         if (norm.isEmpty()) return false
         val lines = norm.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -235,11 +246,19 @@ object ExamParser {
 
         var title = fallbackTitle
         val firstLine = normalizedLines.first()
-        if (!questionStartRegex.matches(firstLine) &&
+        val rawFirstTitle = if (!questionStartRegex.matches(firstLine) &&
             !sectionHeaderPrefixRegex.containsMatchIn(firstLine) &&
-            firstLine.length in 3..40
+            firstLine.length in 3..45
         ) {
-            title = firstLine
+            firstLine
+        } else {
+            null
+        }
+        if (rawFirstTitle != null) {
+            title = rawFirstTitle
+                .replace(Regex("""\s*[（(](?:含參考解答|測驗卷)[）)]\s*$"""), "")
+                .trim()
+                .ifBlank { fallbackTitle }
         }
 
         val subject = detectSubject(rawText)
@@ -265,7 +284,10 @@ object ExamParser {
                 continue
             }
 
-            if (line == title && blocks.isEmpty() && currentBlock == null) {
+            if ((line == title || line == rawFirstTitle) && blocks.isEmpty() && currentBlock == null) {
+                continue
+            }
+            if (exportedBoilerplateRegex.matches(line)) {
                 continue
             }
 
@@ -338,21 +360,25 @@ object ExamParser {
     }
 
     private fun convertBlockToDraft(block: RawQuestionBlock, qNum: Int, keyAnswer: String?): QuestionDraft? {
-        val promptLines = mutableListOf<String>()
+        var promptLines = mutableListOf<String>()
         val options = mutableListOf<String>()
         var answer = block.leadingAnswer
         var explanation = ""
+        var inlineTypeHint: QuestionType? = null
 
         for (rawLine in block.lines) {
+            if (exportedBoilerplateRegex.matches(rawLine)) continue
+
             val expMatch = inlineExplanationRegex.find(rawLine)
-            if (expMatch != null && expMatch.range.first <= 2) {
+            if (expMatch != null) {
                 explanation = expMatch.groupValues[1].trim()
                 continue
             }
 
             val ansMatch = inlineAnswerRegex.find(rawLine)
-            if (ansMatch != null && ansMatch.range.first <= 2) {
-                answer = ansMatch.groupValues[1].trim()
+            if (ansMatch != null) {
+                val extracted = ansMatch.groupValues[1].trim()
+                if (extracted != "無") answer = extracted
                 continue
             }
 
@@ -385,13 +411,19 @@ object ExamParser {
         var prompt = promptLines.joinToString("\n").trim()
         if (prompt.isEmpty()) return null
 
+        val typeTagMatch = inlineTypeTagRegex.find(prompt)
+        if (typeTagMatch != null) {
+            inlineTypeHint = QuestionType.fromString(typeTagMatch.groupValues[1])
+            prompt = prompt.removeRange(typeTagMatch.range).trim()
+        }
+
         val promptLeadingMatch = leadingBracketAnswerRegex.find(prompt)
         if (promptLeadingMatch != null && answer.isBlank()) {
             answer = promptLeadingMatch.groupValues[1].trim()
             prompt = prompt.removeRange(promptLeadingMatch.range).trim()
         }
 
-        val trailingAnsMatch = inlineAnswerRegex.find(prompt)
+        val trailingAnsMatch = Regex("""(?:【?參考答案】?|【?答案】?|【?解答】?|Ans\.?)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE).find(prompt)
         if (trailingAnsMatch != null) {
             if (answer.isBlank()) answer = trailingAnsMatch.groupValues[1].trim().trimEnd(')', '）')
             prompt = prompt.substring(0, trailingAnsMatch.range.first).trim().trimEnd('(', '（')
@@ -401,7 +433,13 @@ object ExamParser {
             answer = keyAnswer.trim()
         }
 
-        val type = inferQuestionType(
+        val type = inlineTypeHint?.let { hinted ->
+            if (hinted == QuestionType.MULTIPLE_CHOICE && isMultiLetterAnswer(answer)) {
+                QuestionType.MULTI_SELECT
+            } else {
+                hinted
+            }
+        } ?: inferQuestionType(
             sectionHint = block.sectionHint,
             prompt = prompt,
             options = options,

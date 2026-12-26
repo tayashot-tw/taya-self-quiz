@@ -125,7 +125,18 @@ class ExamRepository(
         )
     }
 
+    suspend fun getAllExams(): List<ExamEntity> = dao.getAllExams()
+
     suspend fun getAllQuestions(): List<QuestionEntity> = dao.getAllQuestions()
+
+    suspend fun getAllWrongRecords(): List<WrongRecordEntity> = dao.getAllWrongRecords()
+
+    suspend fun restoreWrongRecordIfAbsent(record: WrongRecordEntity): Boolean {
+        val existing = dao.getWrongRecordByFingerprint(record.fingerprint)
+        if (existing != null) return false
+        dao.upsertWrongRecord(record)
+        return true
+    }
 
     suspend fun getQuestionsForExam(examId: Long): List<QuestionEntity> = dao.getQuestionsForExam(examId)
 

@@ -1732,12 +1732,12 @@ function renderSettings(el) {
     </div>
 
     <div class="card">
-      <div style="font-weight:800;font-size:16px;">本機題庫備份與分享（離線檔）</div>
-      <div class="muted small">可將您的題庫匯出成純本機 JSON 檔案備份，或透過內部安全管道交給同事直接匯入練習（完全不經過網路伺服器）。</div>
-      <input type="file" id="inp-import-json" accept=".json" style="display:none;" />
+      <div style="font-weight:800;font-size:16px;">本機題庫完整備份與分享（含原始題圖）</div>
+      <div class="muted small">可將您的題庫與所有原始考卷／單題裁切圖片匯出成純本機備份檔，或直接匯入 Android App 匯出的 <strong>.zip 完整備份</strong>（完全不經過網路伺服器）。</div>
+      <input type="file" id="inp-import-json" accept=".zip,.json,application/zip,application/json" style="display:none;" />
       <div class="grid-2">
-        <button class="btn outline blue sm" id="btn-export-json">⬇ 匯出本機題庫檔</button>
-        <button class="btn outline sm" id="btn-import-json">⬆ 匯入題庫檔</button>
+        <button class="btn outline blue sm" id="btn-export-json">⬇ 匯出完整備份檔</button>
+        <button class="btn outline sm" id="btn-import-json">⬆ 匯入備份 (.zip/.json)</button>
       </div>
       <div class="grid-2">
         <button class="btn outline sm" id="btn-add-sample">載入範例考卷</button>
@@ -1745,7 +1745,7 @@ function renderSettings(el) {
       </div>
     </div>
 
-    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.7.0 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
+    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.7.1 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
   `;
 
   $('#btn-set-back').onclick = () => navigate('home');
@@ -1808,9 +1808,16 @@ function renderSettings(el) {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
-      const cnt = await LocalDB.importBackupJson(await f.text());
-      await refreshData();
-      showToast(`已成功匯入 ${cnt} 份題庫！`);
+      if (f.name.toLowerCase().endsWith('.zip') || f.type.includes('zip')) {
+        const res = await LocalDB.importBackupZip(await f.arrayBuffer());
+        await refreshData();
+        const imgNote = res.imageCount > 0 ? `（含 ${res.imageCount} 張原始題圖）` : '';
+        showToast(`✅ 已成功匯入 ${res.examCount} 份題庫、共 ${res.questionCount} 題${imgNote}！`);
+      } else {
+        const cnt = await LocalDB.importBackupJson(await f.text());
+        await refreshData();
+        showToast(`✅ 已成功匯入 ${cnt} 份題庫（含原始題圖）！`);
+      }
       navigate('exams');
     } catch (err) {
       showToast(`匯入失敗：${err.message}`);

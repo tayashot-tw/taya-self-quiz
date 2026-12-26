@@ -2,6 +2,7 @@ package com.examlens.app.domain
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import com.examlens.app.data.model.QuestionDraft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -216,11 +217,92 @@ object QuestionCropper {
 
             val combinedPaths = buildList {
                 if (croppedPath != null) add(croppedPath)
-                addAll(fullPagePaths)
+                if (region != null && region.pageIndex in fullPagePaths.indices) {
+                    add(fullPagePaths[region.pageIndex])
+                } else {
+                    addAll(fullPagePaths)
+                }
             }
 
             draft.copy(
                 sourceImagePaths = combinedPaths,
+                sourceRawText = sourceRawText
+            )
+        }
+    }
+
+    /**
+     * Memory-safe per-page cropper for large multi-page streamed PDFs:
+     * decodes ONE saved page JPEG from disk at a time, crops all questions belonging to that page,
+     * and immediately recycles the bitmap so peak RAM stays under ~10MB even for 100-page PDFs!
+     */
+    suspend fun cropAndAttachFromSavedPages(
+        context: Context,
+        drafts: List<QuestionDraft>,
+        savedPagePaths: List<String>,
+        ocrPages: List<OcrPageResult>,
+        sourceRawText: String
+    ): List<QuestionDraft> = withContext(Dispatchers.IO) {
+        if (savedPagePaths.isEmpty() || drafts.isEmpty()) {
+            return@withContext drafts.map {
+                it.copy(sourceImagePaths = savedPagePaths.take(3), sourceRawText = sourceRawText)
+            }
+        }
+
+        val batchDir = File(context.filesDir, "exam_sources/crops_${System.currentTimeMillis()}").apply {
+            mkdirs()
+        }
+
+        // 1. Locate crop region for every draft (pure bounding-box math, zero bitmaps in memory)
+        val regions = drafts.mapIndexed { idx, draft ->
+            locateByOcrLines(draft, drafts.getOrNull(idx + 1), ocrPages)
+        }
+
+        // 2. Group draft indices by pageIndex so each page JPEG is decoded AT MOST ONCE
+        val indicesByPage = mutableMapOf<Int, MutableList<Int>>()
+        regions.forEachIndexed { idx, reg ->
+            if (reg != null && reg.pageIndex in savedPagePaths.indices) {
+                indicesByPage.getOrPut(reg.pageIndex) { mutableListOf() }.add(idx)
+            }
+        }
+
+        val croppedPaths = arrayOfNulls<String>(drafts.size)
+        for ((pageIdx, draftIndices) in indicesByPage) {
+            val pagePath = savedPagePaths[pageIdx]
+            val pageBitmap = runCatching { BitmapFactory.decodeFile(pagePath) }.getOrNull() ?: continue
+            try {
+                for (draftIdx in draftIndices) {
+                    val reg = regions[draftIdx] ?: continue
+                    val clamped = clampRegion(
+                        pageIndex = pageIdx,
+                        left = reg.left,
+                        top = reg.top,
+                        right = reg.right,
+                        bottom = reg.bottom,
+                        imageWidth = pageBitmap.width,
+                        imageHeight = pageBitmap.height
+                    ) ?: continue
+                    croppedPaths[draftIdx] = saveCroppedBitmap(batchDir, draftIdx, pageBitmap, clamped)
+                }
+            } finally {
+                pageBitmap.recycle()
+            }
+        }
+
+        drafts.mapIndexed { idx, draft ->
+            val reg = regions[idx]
+            val crop = croppedPaths[idx]
+            val pagePath = reg?.pageIndex?.let { savedPagePaths.getOrNull(it) }
+            val paths = buildList {
+                if (crop != null) add(crop)
+                if (pagePath != null) {
+                    add(pagePath)
+                } else if (crop == null) {
+                    addAll(savedPagePaths.take(3))
+                }
+            }
+            draft.copy(
+                sourceImagePaths = paths,
                 sourceRawText = sourceRawText
             )
         }

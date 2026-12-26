@@ -402,7 +402,7 @@ export const LocalDB = {
       this.getAll('wrongRecords')
     ]);
     return JSON.stringify(
-      { app: 'TayaSelfQuiz', version: '1.7.0', exportedAt: Date.now(), exams, questions, attempts, attemptAnswers, wrongRecords },
+      { app: 'TayaSelfQuiz', version: '1.7.1', includesImages: true, exportedAt: Date.now(), exams, questions, attempts, attemptAnswers, wrongRecords },
       null,
       2
     );
@@ -411,7 +411,7 @@ export const LocalDB = {
   async importBackupJson(jsonText) {
     const data = JSON.parse(jsonText);
     if (!data || !Array.isArray(data.exams) || !Array.isArray(data.questions)) {
-      throw new Error('無效的智考通備份檔格式');
+      throw new Error('無效的題庫備份檔格式');
     }
     let importedExams = 0;
     for (const ex of data.exams) {
@@ -428,6 +428,66 @@ export const LocalDB = {
       }
     }
     return importedExams;
+  },
+
+  async importBackupZip(arrayBuffer) {
+    const entries = await unzipEntries(new Uint8Array(arrayBuffer));
+    const jsonBytes = entries.get('backup.json');
+    if (!jsonBytes) {
+      throw new Error('無效的壓縮備份檔（找不到 backup.json）');
+    }
+    const data = JSON.parse(new TextDecoder('utf-8').decode(jsonBytes));
+    if (!data || !Array.isArray(data.exams) || !Array.isArray(data.questions)) {
+      throw new Error('無效的題庫備份內容');
+    }
+
+    const imgDataUrlCache = new Map();
+    const resolveImageEntries = (entryNames) => {
+      if (!Array.isArray(entryNames)) return [];
+      const list = [];
+      for (const name of entryNames) {
+        if (!imgDataUrlCache.has(name)) {
+          const raw = entries.get(name);
+          if (!raw) continue;
+          const lower = name.toLowerCase();
+          const mime = lower.endsWith('.png') ? 'image/png' : lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+          const baseName = name.split('/').pop() || '';
+          imgDataUrlCache.set(name, {
+            isCrop: baseName.startsWith('qcrop_'),
+            dataUrl: `data:${mime};base64,${uint8ToBase64(raw)}`
+          });
+        }
+        const cached = imgDataUrlCache.get(name);
+        if (cached) list.push(cached);
+      }
+      return list;
+    };
+
+    let importedExams = 0;
+    let importedQuestions = 0;
+    for (const ex of data.exams) {
+      const qs = data.questions
+        .filter((q) => q.examId === ex.id)
+        .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
+        .map((q) => ({
+          ...q,
+          sourceImages: (q.sourceImages && q.sourceImages.length)
+            ? q.sourceImages
+            : resolveImageEntries(q.sourceImageEntries)
+        }));
+      if (qs.length > 0) {
+        await this.saveExamWithDrafts({
+          title: ex.title,
+          subject: ex.subject,
+          sourceType: ex.sourceType || 'SCANNED',
+          drafts: qs,
+          timeLimitMinutes: ex.timeLimitMinutes || 0
+        });
+        importedExams++;
+        importedQuestions += qs.length;
+      }
+    }
+    return { examCount: importedExams, questionCount: importedQuestions, imageCount: imgDataUrlCache.size };
   },
 
   async createSampleExam() {
@@ -482,3 +542,61 @@ export const LocalDB = {
     });
   }
 };
+
+function uint8ToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function unzipEntries(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const minPos = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minPos; i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('無法讀取 ZIP 壓縮檔標頭');
+
+  const cdCount = dv.getUint16(eocd + 10, true);
+  let pos = dv.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const map = new Map();
+
+  for (let i = 0; i < cdCount; i++) {
+    if (pos + 46 > bytes.length || dv.getUint32(pos, true) !== 0x02014b50) break;
+    const method = dv.getUint16(pos + 10, true);
+    const compSize = dv.getUint32(pos + 20, true);
+    const nameLen = dv.getUint16(pos + 28, true);
+    const extraLen = dv.getUint16(pos + 30, true);
+    const commentLen = dv.getUint16(pos + 32, true);
+    const localOffset = dv.getUint32(pos + 42, true);
+    const name = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '');
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (name.endsWith('/') || name.includes('..')) continue;
+    if (localOffset + 30 > bytes.length || dv.getUint32(localOffset, true) !== 0x04034b50) continue;
+    const lhNameLen = dv.getUint16(localOffset + 26, true);
+    const lhExtraLen = dv.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lhNameLen + lhExtraLen;
+    const compSlice = bytes.subarray(dataStart, dataStart + compSize);
+
+    if (method === 0) {
+      map.set(name, compSlice);
+    } else if (method === 8) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('此瀏覽器版本不支援解壓縮 ZIP，請更新瀏覽器或改用 .json 備份檔');
+      }
+      const ds = new DecompressionStream('deflate-raw');
+      const decompressed = await new Response(new Blob([compSlice]).stream().pipeThrough(ds)).arrayBuffer();
+      map.set(name, new Uint8Array(decompressed));
+    }
+  }
+  return map;
+}

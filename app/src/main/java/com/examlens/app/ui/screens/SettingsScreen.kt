@@ -4,6 +4,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -31,12 +33,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -70,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import com.examlens.app.data.model.AiProvider
 import com.examlens.app.data.prefs.AiSettings
 import com.examlens.app.domain.DetectedClipboardKey
@@ -98,6 +103,15 @@ fun SettingsScreen(
     val windowInfo = LocalWindowInfo.current
     val currentSettings by viewModel.aiSettings.collectAsState()
     val isOAuthLoggingIn by viewModel.isOAuthLoggingIn.collectAsState()
+    val isBusyGlobal by viewModel.isBusyGlobal.collectAsState()
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFile(uri)
+        }
+    }
 
     var detectedClipboardKey by remember { mutableStateOf<DetectedClipboardKey?>(null) }
     var showAiStudioWizard by remember { mutableStateOf(false) }
@@ -722,10 +736,66 @@ fun SettingsScreen(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("資料管理", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("所有考卷、作答紀錄、錯題本與帳號金鑰都安全儲存在您的手機本機中。", style = MaterialTheme.typography.bodyMedium)
+                Text("資料管理與完整備份", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "所有考卷、原始考卷圖片、作答紀錄、錯題本與帳號金鑰都安全儲存在您的手機本機中。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            viewModel.exportFullBackup { summary ->
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    summary.file
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/zip"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "手機刷題不求人－完整題庫備份（含原圖）")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "儲存或分享完整題庫備份（含原圖）"))
+                            }
+                        },
+                        enabled = !isBusyGlobal,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBusyGlobal) "處理中..." else "匯出完整備份", fontSize = 13.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            importBackupLauncher.launch(
+                                arrayOf(
+                                    "application/zip",
+                                    "application/x-zip-compressed",
+                                    "application/json",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        enabled = !isBusyGlobal,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("匯入題庫備份", fontSize = 13.sp)
+                    }
+                }
+                Text(
+                    "💡 完整備份 (.zip) 會連同「所有原始題本照片與單題裁切圖」一起無損打包，換機、重裝或分享給同事都不遺失原圖；也支援匯入網頁版 .json 備份檔。",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = TextSecondary
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = { viewModel.createSampleExam() },
@@ -747,7 +817,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "手機刷題不求人 v1.7.0（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
+            text = "手機刷題不求人 v1.7.1（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
             fontSize = 11.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)

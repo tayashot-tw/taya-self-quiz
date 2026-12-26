@@ -16,6 +16,8 @@ import com.examlens.app.data.model.QuestionEntity
 import com.examlens.app.data.model.QuestionType
 import com.examlens.app.data.model.WrongRecordEntity
 import com.examlens.app.data.prefs.AiSettings
+import com.examlens.app.domain.BackupExportSummary
+import com.examlens.app.domain.BackupImportSummary
 import com.examlens.app.domain.DetectedClipboardKey
 import com.examlens.app.domain.ExamParser
 import com.examlens.app.domain.MockExamGenerator
@@ -259,6 +261,102 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
 
     fun importDocument(uri: Uri) {
         viewModelScope.launch {
+            // If user picked a full backup (.zip or .json), restore directly without OCR!
+            if (app.documentExtractor.isZipUri(uri) || app.documentExtractor.isJsonUri(uri)) {
+                importBackupFile(uri)
+                return@launch
+            }
+
+            if (app.documentExtractor.isPdfUri(uri)) {
+                _scanState.update { it.copy(isProcessing = true, statusText = "正在準備讀取 PDF 考卷...") }
+                runCatching {
+                    val streamed = app.documentExtractor.processPdfStreaming(
+                        uri = uri,
+                        ocrEngine = app.ocrEngine,
+                        maxPages = 100
+                    ) { current, total ->
+                        _scanState.update {
+                            it.copy(statusText = "正在逐頁讀取 PDF（第 $current / $total 頁）...")
+                        }
+                    }
+                    if (streamed.fullText.isBlank()) {
+                        streamed.previewBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                        error("PDF 頁面中找不到可辨識的文字，請確認檔案內容清晰且非空白頁。")
+                    }
+
+                    val cleanTitle = streamed.displayName.substringBeforeLast('.').ifBlank { "匯入PDF考卷" }
+                    val isExportedFormat = ExamParser.isExportedExamFormat(streamed.fullText)
+                    val settings = _aiSettings.value
+
+                    // Use AI Vision ONLY for small (<= 6 pages) non-exported PDFs when AI is enabled
+                    if (!isExportedFormat && streamed.previewBitmaps.isNotEmpty() && settings.isAiEnabled) {
+                        processImportedContent(
+                            displayName = streamed.displayName,
+                            initialText = streamed.fullText,
+                            bitmaps = streamed.previewBitmaps,
+                            preSavedPagePaths = streamed.savedPagePaths,
+                            preOcrPages = streamed.ocrPages
+                        )
+                        return@runCatching
+                    }
+
+                    // Streaming offline path: supports up to 100 pages with low RAM + per-question image cropping!
+                    streamed.previewBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                    _scanState.update { it.copy(statusText = "正在整理全部題目與答案（共 ${streamed.processedPages} 頁）...") }
+
+                    val pageTexts = streamed.ocrPages.map { it.text }.filter { it.isNotBlank() }
+                    val parsed = if (pageTexts.size >= 2) {
+                        ExamParser.parsePages(pageTexts, fallbackTitle = cleanTitle)
+                    } else {
+                        ExamParser.parse(streamed.fullText, fallbackTitle = cleanTitle)
+                    }
+
+                    _scanState.update {
+                        it.copy(statusText = "正在為 ${parsed.questions.size} 題自動剪裁原始題圖...")
+                    }
+                    val withCropped = QuestionCropper.cropAndAttachFromSavedPages(
+                        context = app,
+                        drafts = parsed.questions,
+                        savedPagePaths = streamed.savedPagePaths,
+                        ocrPages = streamed.ocrPages,
+                        sourceRawText = streamed.fullText
+                    )
+
+                    val prevTargetId = _scanState.value.targetAppendExamId
+                    val prevTargetTitle = _scanState.value.targetAppendExamTitle
+                    val allowInfer = _scanState.value.allowAiInferAnswers
+                    _scanState.value = ScanEditorState(
+                        isProcessing = false,
+                        statusText = "",
+                        rawRecognizedText = streamed.fullText,
+                        examTitle = parsed.suggestedTitle,
+                        examSubject = parsed.suggestedSubject,
+                        drafts = withCropped,
+                        usedAi = false,
+                        targetAppendExamId = prevTargetId,
+                        targetAppendExamTitle = prevTargetTitle,
+                        allowAiInferAnswers = allowInfer,
+                        sourceImagePaths = streamed.savedPagePaths.take(6)
+                    )
+
+                    if (withCropped.isEmpty()) {
+                        showMessage("PDF 已讀取 ${streamed.processedPages} 頁，但未能自動拆出題號，可點「原文」檢視或手動加題。")
+                    } else {
+                        val truncNote = if (streamed.totalPages > streamed.processedPages) {
+                            "（原檔共 ${streamed.totalPages} 頁，已讀取前 ${streamed.processedPages} 頁）"
+                        } else {
+                            ""
+                        }
+                        val formatNote = if (isExportedFormat) "已自動辨識匯出考卷格式，" else ""
+                        showMessage("✅ ${formatNote}成功從 ${streamed.processedPages} 頁 PDF 辨識出 ${withCropped.size} 題$truncNote！")
+                    }
+                }.onFailure { err ->
+                    _scanState.update { it.copy(isProcessing = false, statusText = "") }
+                    showMessage("匯入 PDF 失敗：${err.message}")
+                }
+                return@launch
+            }
+
             _scanState.update { it.copy(isProcessing = true, statusText = "正在解析文件內容...") }
             runCatching {
                 val doc = app.documentExtractor.loadFile(uri)
@@ -292,21 +390,23 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     private suspend fun processImportedContent(
         displayName: String,
         initialText: String,
-        bitmaps: List<android.graphics.Bitmap>
+        bitmaps: List<android.graphics.Bitmap>,
+        preSavedPagePaths: List<String>? = null,
+        preOcrPages: List<OcrPageResult>? = null
     ) {
         val cleanTitle = displayName.substringBeforeLast('.').ifBlank { "掃描考卷" }
         val settings = _aiSettings.value
 
         // Persist original page images to private storage so users can inspect them after grading!
-        val savedSourceImagePaths = if (bitmaps.isNotEmpty()) {
+        val savedSourceImagePaths = preSavedPagePaths ?: if (bitmaps.isNotEmpty()) {
             app.documentExtractor.persistSourceBitmaps(bitmaps)
         } else {
             emptyList()
         }
 
         var ocrText = initialText
-        var ocrPages: List<OcrPageResult> = emptyList()
-        if (bitmaps.isNotEmpty()) {
+        var ocrPages: List<OcrPageResult> = preOcrPages ?: emptyList()
+        if (bitmaps.isNotEmpty() && preOcrPages == null) {
             _scanState.update { it.copy(statusText = "正在用內建離線辨識讀取文字與題目位置（共 ${bitmaps.size} 頁）...") }
             val ocrDoc = app.ocrEngine.recognizeBitmapsWithBoxes(bitmaps)
             ocrPages = ocrDoc.pages
@@ -876,6 +976,54 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
         viewModelScope.launch {
             repo.clearAllData()
             showMessage("已清除所有考卷與紀錄")
+        }
+    }
+
+    // ---- Full Lossless Backup (with Original & Cropped Exam Images!) ----
+    fun exportFullBackup(onExported: (BackupExportSummary) -> Unit) {
+        viewModelScope.launch {
+            _isBusyGlobal.value = true
+            try {
+                val summary = app.backupManager.exportFullBackupZip()
+                if (summary.examCount == 0 && summary.questionCount == 0) {
+                    showMessage("目前題庫是空的，沒有需要備份的資料喔！")
+                    return@launch
+                }
+                val imgHint = if (summary.imageCount > 0) "（含 ${summary.imageCount} 張原始題圖）" else ""
+                showMessage("✅ 備份完成！共 ${summary.examCount} 份考卷、${summary.questionCount} 題$imgHint")
+                onExported(summary)
+            } catch (e: Exception) {
+                showMessage("匯出備份失敗：${e.message}")
+            } finally {
+                _isBusyGlobal.value = false
+            }
+        }
+    }
+
+    fun importBackupFile(uri: Uri, onImported: (BackupImportSummary) -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusyGlobal.value = true
+            try {
+                val summary = if (app.documentExtractor.isZipUri(uri)) {
+                    app.backupManager.importBackupZip(uri)
+                } else {
+                    // Try zip first if content starts with PK header; fallback to JSON
+                    val rawText = app.documentExtractor.readPlainText(uri)
+                    if (rawText.startsWith("PK")) {
+                        app.backupManager.importBackupZip(uri)
+                    } else {
+                        app.backupManager.importBackupJson(rawText)
+                    }
+                }
+                val imgHint = if (summary.imageCount > 0) "、${summary.imageCount} 張原始題圖" else ""
+                val wrongHint = if (summary.wrongRecordCount > 0) "、${summary.wrongRecordCount} 筆錯題紀錄" else ""
+                showMessage("✅ 已還原 ${summary.examCount} 份考卷（共 ${summary.questionCount} 題$imgHint$wrongHint）！")
+                onImported(summary)
+            } catch (e: Exception) {
+                showMessage("匯入備份失敗：${e.message}")
+            } finally {
+                _isBusyGlobal.value = false
+            }
         }
     }
 }
