@@ -47,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -131,6 +132,7 @@ fun SettingsScreen(
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showSelectiveBackupDialog by remember { mutableStateOf(false) }
 
     fun readClipboardText(): String? {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -745,29 +747,14 @@ fun SettingsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = {
-                            viewModel.exportFullBackup { summary ->
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    summary.file
-                                )
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/zip"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "手機刷題不求人－完整題庫備份（含原圖）")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "儲存或分享完整題庫備份（含原圖）"))
-                            }
-                        },
+                        onClick = { showSelectiveBackupDialog = true },
                         enabled = !isBusyGlobal,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isBusyGlobal) "處理中..." else "匯出完整備份", fontSize = 13.sp)
+                        Text(if (isBusyGlobal) "打包中..." else "匯出題庫備份", fontSize = 13.sp)
                     }
                     OutlinedButton(
                         onClick = {
@@ -791,7 +778,7 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    "💡 完整備份 (.zip) 會連同「所有原始題本照片與單題裁切圖」一起無損打包，換機、重裝或分享給同事都不遺失原圖；也支援匯入網頁版 .json 備份檔。",
+                    "💡 可自由勾選「單獨一份」或「多份特定題庫」打包成 .zip（完整包含原始考卷照片與單題裁切圖），換機、備份或分享給同事都不遺失原圖；也支援匯入網頁版 .json 備份檔。",
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     color = TextSecondary
@@ -817,12 +804,19 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "手機刷題不求人 v1.7.1（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
+            text = "手機刷題不求人 v1.7.2（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
             fontSize = 11.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showSelectiveBackupDialog) {
+        SelectiveBackupExportDialog(
+            viewModel = viewModel,
+            onDismiss = { showSelectiveBackupDialog = false }
+        )
     }
 
     // 3-Step Interactive Google AI Studio Wizard Dialog
@@ -957,4 +951,148 @@ private fun WizardStepCard(step: String, title: String, desc: String) {
         }
         Text(desc, fontSize = 12.sp, lineHeight = 18.sp, color = TextSecondary)
     }
+}
+
+@Composable
+internal fun SelectiveBackupExportDialog(
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val exams by viewModel.exams.collectAsState()
+    val allQuestions by viewModel.allQuestions.collectAsState()
+    val wrongRecords by viewModel.wrongRecords.collectAsState()
+    val isBusyGlobal by viewModel.isBusyGlobal.collectAsState()
+
+    val countByExam = remember(allQuestions) { allQuestions.groupingBy { it.examId }.eachCount() }
+    val imgCountByExam = remember(allQuestions) {
+        allQuestions.groupBy { it.examId }.mapValues { (_, qs) ->
+            qs.flatMap { viewModel.decodeList(it.sourceImagePathsJson) }.distinct().size
+        }
+    }
+
+    var selectedIds by remember(exams) {
+        mutableStateOf(exams.map { it.id }.toSet())
+    }
+    var includeWrongs by remember { mutableStateOf(true) }
+
+    val selectedQuestionTotal = remember(selectedIds, countByExam) {
+        selectedIds.sumOf { countByExam[it] ?: 0 }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusyGlobal) onDismiss() },
+        title = { Text("選擇要備份的題庫（含原圖）") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "可自由勾選單獨一份或多份特定題庫，連同原始考卷與單題裁切圖一起無損打包成 .zip：",
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { selectedIds = exams.map { it.id }.toSet() },
+                        shape = RoundedCornerShape(10.dp)
+                    ) { Text("全選", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = { selectedIds = emptySet() },
+                        shape = RoundedCornerShape(10.dp)
+                    ) { Text("全不選", fontSize = 12.sp) }
+                }
+
+                if (exams.isEmpty()) {
+                    Text("目前沒有任何考卷資料。", color = TextSecondary, fontSize = 13.sp)
+                } else {
+                    exams.forEach { exam ->
+                        val checked = exam.id in selectedIds
+                        val qCount = countByExam[exam.id] ?: 0
+                        val imgCount = imgCountByExam[exam.id] ?: 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (checked) BrandBlueLight.copy(alpha = 0.45f) else Color.Transparent)
+                                .clickable {
+                                    selectedIds = if (checked) selectedIds - exam.id else selectedIds + exam.id
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = {
+                                    selectedIds = if (it) selectedIds + exam.id else selectedIds - exam.id
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(exam.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                                Text(
+                                    text = "${exam.subject} · 共 $qCount 題" + if (imgCount > 0) " · 含 $imgCount 張原圖" else " · 純文字",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (wrongRecords.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { includeWrongs = !includeWrongs }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = includeWrongs, onCheckedChange = { includeWrongs = it })
+                        Text(
+                            "一併匯出錯題本紀錄（共 ${wrongRecords.size} 筆）",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chosen = selectedIds
+                    val wrongs = includeWrongs
+                    onDismiss()
+                    viewModel.exportFullBackup(
+                        selectedExamIds = chosen,
+                        includeWrongRecords = wrongs
+                    ) { summary ->
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            summary.file
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "手機刷題不求人－題庫備份（含原圖）")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "儲存或分享題庫備份 (.zip)"))
+                    }
+                },
+                enabled = !isBusyGlobal && (selectedIds.isNotEmpty() || (includeWrongs && wrongRecords.isNotEmpty()))
+            ) {
+                Text("匯出（${selectedIds.size} 份 / $selectedQuestionTotal 題）")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusyGlobal) { Text("取消") }
+        }
+    )
 }

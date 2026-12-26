@@ -55,14 +55,33 @@ class ExamBackupManager(
     private val gson: Gson = Gson()
 ) {
 
-    suspend fun exportFullBackupZip(): BackupExportSummary = withContext(Dispatchers.IO) {
-        val exams = repository.getAllExams()
-        val questions = repository.getAllQuestions()
-        val wrongRecords = repository.getAllWrongRecords()
+    suspend fun exportFullBackupZip(
+        selectedExamIds: Set<Long>? = null,
+        includeWrongRecords: Boolean = true
+    ): BackupExportSummary = withContext(Dispatchers.IO) {
+        val allExams = repository.getAllExams()
+        val exams = if (selectedExamIds != null) {
+            allExams.filter { it.id in selectedExamIds }
+        } else {
+            allExams
+        }
+        val examIdSet = exams.map { it.id }.toSet()
+        val questions = repository.getAllQuestions().filter { it.examId in examIdSet }
+        val wrongRecords = if (includeWrongRecords) repository.getAllWrongRecords() else emptyList()
 
         val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val dateTag = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
-        val outFile = File(exportsDir, "SelfQuiz_Backup_${dateTag}.zip")
+        val fileName = if (exams.size == 1 && !includeWrongRecords) {
+            val safeTitle = exams.first().title
+                .replace(Regex("""[\\/:*?"<>|\s]+"""), "_")
+                .trim('_')
+                .take(28)
+                .ifBlank { "題庫" }
+            "${safeTitle}_備份_${dateTag}.zip"
+        } else {
+            "SelfQuiz_Backup_${dateTag}.zip"
+        }
+        val outFile = File(exportsDir, fileName)
 
         // Deduplicate all referenced source image files across questions & wrong records
         val pathToEntryName = linkedMapOf<String, String>()

@@ -980,13 +980,20 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     }
 
     // ---- Full Lossless Backup (with Original & Cropped Exam Images!) ----
-    fun exportFullBackup(onExported: (BackupExportSummary) -> Unit) {
+    fun exportFullBackup(
+        selectedExamIds: Set<Long>? = null,
+        includeWrongRecords: Boolean = true,
+        onExported: (BackupExportSummary) -> Unit
+    ) {
         viewModelScope.launch {
             _isBusyGlobal.value = true
             try {
-                val summary = app.backupManager.exportFullBackupZip()
-                if (summary.examCount == 0 && summary.questionCount == 0) {
-                    showMessage("目前題庫是空的，沒有需要備份的資料喔！")
+                val summary = app.backupManager.exportFullBackupZip(
+                    selectedExamIds = selectedExamIds,
+                    includeWrongRecords = includeWrongRecords
+                )
+                if (summary.examCount == 0 && summary.questionCount == 0 && summary.wrongRecordCount == 0) {
+                    showMessage("沒有勾選到任何可匯出的題庫或資料喔！")
                     return@launch
                 }
                 val imgHint = if (summary.imageCount > 0) "（含 ${summary.imageCount} 張原始題圖）" else ""

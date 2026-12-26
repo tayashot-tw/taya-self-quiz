@@ -2,6 +2,7 @@ package com.examlens.app.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -99,6 +101,7 @@ fun ExamDetailScreen(
     val context = LocalContext.current
     val allExams by viewModel.exams.collectAsState()
     val allQuestions by viewModel.allQuestions.collectAsState()
+    val isBusyGlobal by viewModel.isBusyGlobal.collectAsState()
 
     LaunchedEffect(examId) {
         viewModel.openExamManager(examId)
@@ -241,6 +244,30 @@ fun ExamDetailScreen(
                         fontSize = 13.sp,
                         color = TextSecondary
                     )
+                }
+                IconButton(
+                    onClick = {
+                        viewModel.exportFullBackup(
+                            selectedExamIds = setOf(currentExam.id),
+                            includeWrongRecords = false
+                        ) { summary ->
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                summary.file
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/zip"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "${currentExam.title}－題庫備份（含原圖）")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "儲存或分享「${currentExam.title}」備份 (.zip)"))
+                        }
+                    },
+                    enabled = questions.isNotEmpty() && !isBusyGlobal
+                ) {
+                    Icon(Icons.Rounded.Backup, contentDescription = "單獨備份此題庫", tint = BrandBlue)
                 }
                 Button(
                     onClick = { onStartExam(currentExam.id) },

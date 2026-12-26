@@ -393,16 +393,34 @@ export const LocalDB = {
     });
   },
 
-  async exportBackupJson() {
-    const [exams, questions, attempts, attemptAnswers, wrongRecords] = await Promise.all([
+  async exportBackupJson({ selectedExamIds = null, includeWrongRecords = true } = {}) {
+    const [allExams, allQuestions, attempts, attemptAnswers, allWrongs] = await Promise.all([
       this.getAll('exams'),
       this.getAll('questions'),
       this.getAll('attempts'),
       this.getAll('attemptAnswers'),
       this.getAll('wrongRecords')
     ]);
+    const idSet = selectedExamIds ? new Set(selectedExamIds) : null;
+    const exams = idSet ? allExams.filter((e) => idSet.has(e.id)) : allExams;
+    const examIdSet = new Set(exams.map((e) => e.id));
+    const questions = allQuestions.filter((q) => examIdSet.has(q.examId));
+    const wrongRecords = includeWrongRecords ? allWrongs : [];
+    const filteredAttempts = idSet ? attempts.filter((a) => examIdSet.has(a.examId)) : attempts;
+    const attemptIdSet = new Set(filteredAttempts.map((a) => a.id));
+    const filteredAttemptAnswers = idSet ? attemptAnswers.filter((aa) => attemptIdSet.has(aa.attemptId)) : attemptAnswers;
     return JSON.stringify(
-      { app: 'TayaSelfQuiz', version: '1.7.1', includesImages: true, exportedAt: Date.now(), exams, questions, attempts, attemptAnswers, wrongRecords },
+      {
+        app: 'TayaSelfQuiz',
+        version: '1.7.2',
+        includesImages: true,
+        exportedAt: Date.now(),
+        exams,
+        questions,
+        attempts: filteredAttempts,
+        attemptAnswers: filteredAttemptAnswers,
+        wrongRecords
+      },
       null,
       2
     );

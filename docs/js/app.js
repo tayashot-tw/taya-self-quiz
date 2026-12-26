@@ -1036,7 +1036,10 @@ function renderExamDetail(el) {
           <div class="muted small">${esc(exam.subject)} · 目前共 ${allQs.length} 題</div>
         </div>
       </div>
-      <button class="btn sm" id="btn-detail-start" ${allQs.length ? '' : 'disabled'}>▶ 開考</button>
+      <div class="row">
+        <button class="btn outline blue sm" id="btn-detail-backup" title="單獨備份此題庫（含原圖）" ${allQs.length ? '' : 'disabled'}>⬇ 備份</button>
+        <button class="btn sm" id="btn-detail-start" ${allQs.length ? '' : 'disabled'}>▶ 開考</button>
+      </div>
     </div>
 
     <div class="card blue">
@@ -1089,6 +1092,12 @@ function renderExamDetail(el) {
   };
 
   $('#btn-back-exams').onclick = () => navigate('exams');
+  $('#btn-detail-backup').onclick = async () => {
+    const json = await LocalDB.exportBackupJson({ selectedExamIds: [exam.id], includeWrongRecords: false });
+    const safeName = (exam.title || '題庫').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 28);
+    downloadJsonFile(json, `${safeName}_備份_${new Date().toISOString().slice(0, 10)}.json`);
+    showToast(`✅ 已匯出「${exam.title}」單獨備份檔（含原始題圖）！`);
+  };
   $('#btn-detail-start').onclick = () => startExam(exam.id);
   $('#d-btn-cam').onclick = () => $('#d-cam').click();
   $('#d-btn-gal').onclick = () => $('#d-gal').click();
@@ -1733,10 +1742,10 @@ function renderSettings(el) {
 
     <div class="card">
       <div style="font-weight:800;font-size:16px;">本機題庫完整備份與分享（含原始題圖）</div>
-      <div class="muted small">可將您的題庫與所有原始考卷／單題裁切圖片匯出成純本機備份檔，或直接匯入 Android App 匯出的 <strong>.zip 完整備份</strong>（完全不經過網路伺服器）。</div>
+      <div class="muted small">可自由勾選「單獨一份」或「多份特定題庫」匯出純本機備份檔（含所有原始考卷／單題裁切圖片），或直接匯入 Android App 匯出的 <strong>.zip 完整備份</strong>（完全不經過網路伺服器）。</div>
       <input type="file" id="inp-import-json" accept=".zip,.json,application/zip,application/json" style="display:none;" />
       <div class="grid-2">
-        <button class="btn outline blue sm" id="btn-export-json">⬇ 匯出完整備份檔</button>
+        <button class="btn outline blue sm" id="btn-export-json">⬇ 選擇題庫匯出</button>
         <button class="btn outline sm" id="btn-import-json">⬆ 匯入備份 (.zip/.json)</button>
       </div>
       <div class="grid-2">
@@ -1745,7 +1754,7 @@ function renderSettings(el) {
       </div>
     </div>
 
-    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.7.1 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
+    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.7.2 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
   `;
 
   $('#btn-set-back').onclick = () => navigate('home');
@@ -1794,15 +1803,7 @@ function renderSettings(el) {
     }
   });
 
-  $('#btn-export-json').onclick = async () => {
-    const json = await LocalDB.exportBackupJson();
-    const blob = new Blob([json], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `SelfQuiz_Backup_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    showToast('已匯出本機題庫備份檔！');
-  };
+  $('#btn-export-json').onclick = () => openSelectiveBackupModal();
   $('#btn-import-json').onclick = () => $('#inp-import-json').click();
   $('#inp-import-json').onchange = async (e) => {
     const f = e.target.files?.[0];
@@ -1945,6 +1946,101 @@ function openQuestionEditModal(initial, onSave) {
           keywords: initial?.keywords || [],
           explanation
         });
+      };
+    });
+  };
+  mount();
+}
+
+function downloadJsonFile(jsonStr, filename) {
+  const blob = new Blob([jsonStr], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function openSelectiveBackupModal() {
+  if (!state.exams.length && !state.wrongRecords.length) {
+    return showToast('目前題庫是空的，沒有可備份的資料喔！');
+  }
+  const selected = new Set(state.exams.map((e) => e.id));
+  let includeWrongs = state.wrongRecords.length > 0;
+  const countMap = new Map();
+  const imgMap = new Map();
+  for (const q of state.questions) {
+    countMap.set(q.examId, (countMap.get(q.examId) || 0) + 1);
+    if (!imgMap.has(q.examId)) imgMap.set(q.examId, new Set());
+    for (const img of (q.sourceImages || [])) {
+      const key = typeof img === 'string' ? img.slice(0, 64) : (img?.dataUrl || '').slice(0, 64);
+      if (key) imgMap.get(q.examId).add(key);
+    }
+  }
+
+  const mount = () => {
+    let totalQ = 0;
+    for (const id of selected) totalQ += (countMap.get(id) || 0);
+    openModal(`
+      <h3 style="margin:0;">選擇要備份的題庫（含原圖）</h3>
+      <div class="muted small">可自由勾選「單獨一份」或「多份特定題庫」，連同原始題圖一起打包成離線備份檔：</div>
+      <div class="row">
+        <button class="btn outline sm" id="sb-all">全選</button>
+        <button class="btn outline sm" id="sb-none">全不選</button>
+      </div>
+      <div style="max-height:42vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+        ${state.exams.map((ex) => {
+          const checked = selected.has(ex.id);
+          const qCnt = countMap.get(ex.id) || 0;
+          const iCnt = imgMap.get(ex.id)?.size || 0;
+          return `
+            <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:${checked ? 'var(--brand-light)' : '#fff'};cursor:pointer;">
+              <input type="checkbox" class="sb-chk" data-id="${ex.id}" ${checked ? 'checked' : ''} style="width:18px;height:18px;" />
+              <div style="flex:1;">
+                <div style="font-weight:700;font-size:14px;">${esc(ex.title)}</div>
+                <div class="muted small">${esc(ex.subject)} · 共 ${qCnt} 題${iCnt > 0 ? ` · 含 ${iCnt} 張原圖` : ' · 純文字'}</div>
+              </div>
+            </label>
+          `;
+        }).join('')}
+      </div>
+      ${state.wrongRecords.length ? `
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="sb-wrongs" ${includeWrongs ? 'checked' : ''} style="width:18px;height:18px;" />
+          一併匯出錯題本紀錄（共 ${state.wrongRecords.length} 筆）
+        </label>
+      ` : ''}
+      <div class="row-between">
+        <button class="btn outline" id="sb-cancel">取消</button>
+        <button class="btn" id="sb-go" ${selected.size === 0 && !(includeWrongs && state.wrongRecords.length) ? 'disabled' : ''}>
+          匯出（${selected.size} 份 / ${totalQ} 題）
+        </button>
+      </div>
+    `, (box) => {
+      $('#sb-all', box).onclick = () => { state.exams.forEach((e) => selected.add(e.id)); mount(); };
+      $('#sb-none', box).onclick = () => { selected.clear(); mount(); };
+      box.querySelectorAll('.sb-chk').forEach((chk) => {
+        chk.onchange = () => {
+          const id = Number(chk.dataset.id);
+          if (chk.checked) selected.add(id); else selected.delete(id);
+          mount();
+        };
+      });
+      $('#sb-wrongs', box)?.addEventListener('change', (e) => { includeWrongs = e.target.checked; mount(); });
+      $('#sb-cancel', box).onclick = closeModal;
+      $('#sb-go', box).onclick = async () => {
+        const ids = Array.from(selected);
+        closeModal();
+        const json = await LocalDB.exportBackupJson({ selectedExamIds: ids, includeWrongRecords: includeWrongs });
+        const dateTag = new Date().toISOString().slice(0, 10);
+        let filename = `SelfQuiz_Backup_${dateTag}.json`;
+        if (ids.length === 1 && !includeWrongs) {
+          const single = state.exams.find((e) => e.id === ids[0]);
+          const safe = (single?.title || '題庫').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 28);
+          filename = `${safe}_備份_${dateTag}.json`;
+        }
+        downloadJsonFile(json, filename);
+        showToast(`✅ 已匯出 ${ids.length} 份題庫（共 ${totalQ} 題，含原始題圖）！`);
       };
     });
   };
