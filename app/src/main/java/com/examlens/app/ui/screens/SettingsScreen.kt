@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -200,6 +201,43 @@ fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
             }
             Text("帳號與 AI 引擎設定", style = MaterialTheme.typography.titleLarge)
+        }
+
+        // Security & Confidential Exam Warning Card (always visible!)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = FillAmberBg),
+            border = BorderStroke(1.dp, FillAmber.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = FillAmber, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "資安與機敏題庫提醒（請詳閱）",
+                        fontWeight = FontWeight.Bold,
+                        color = FillAmber,
+                        fontSize = 14.sp
+                    )
+                }
+                Text(
+                    "• 啟用雲端 AI（Google Gemini／OpenRouter／OpenAI）時，考卷圖片與文字會傳送至該服務商伺服器處理（免費版 API 資料可能依其條款用於模型改進）。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = TextPrimary
+                )
+                Text(
+                    "• 🔒 若您的題庫具機敏性或屬內部管制教材，請務必維持「離線內建模式」（100% 手機本機離線辨識與批改，完全不上傳網路），或僅於下方自訂內網／本機 AI 伺服器。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+            }
         }
 
         // Current Connection Status Card
@@ -709,7 +747,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "智考通 ExamLens v1.6.0",
+            text = "智考通 ExamLens v1.6.1",
             fontSize = 12.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)

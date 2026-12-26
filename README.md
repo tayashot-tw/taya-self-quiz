@@ -3,7 +3,12 @@
 一款專為繁體中文備考打造的 **Android 考卷掃描辨識、模擬出題、自動批改與錯題自動組卷 App**。  
 採用直覺三步驟介面設計，完全免費無廣告；預設**離線即用**，亦支援選配 **Google Gemini / OpenRouter AI 引擎**解鎖高精度多模態解析與出題。
 
-> 📥 **直接下載安裝 APK**：請前往右側 [Releases 頁面](../../releases/latest) 下載最新版 `ExamLens-v1.6.0.apk`（支援 Android 8.0 以上）。
+> 🌐 **網頁版／iPhone・iPad PWA（免安裝、純本機儲存）**：https://tayashot-tw.github.io/ExamLens/  
+> 📥 **Android APK 下載**：請前往右側 [Releases 頁面](../../releases/latest) 下載最新版 `ExamLens-v1.6.1.apk`（支援 Android 8.0 以上）。
+
+> ⚠️ **資安與機敏題庫提醒**：  
+> - **離線安全模式（預設）**：Android APK 與網頁版（IndexedDB）皆為**零後端架構**，題庫、照片與錯題 100% 儲存在您自己的裝置本機，不經過任何中繼伺服器。  
+> - **雲端 AI 模式（選配）**：若您主動開啟 Google Gemini / OpenRouter / OpenAI 等雲端 AI，辨識與出題時考卷內容會傳送至該服務商伺服器處理（免費版 API 資料可能依其條款用於模型改進）。**若為機敏、內部或管制題庫，請務必維持「離線安全模式」，或自行連接本機／內網 AI 伺服器（如 Ollama）！**
 
 ---
 

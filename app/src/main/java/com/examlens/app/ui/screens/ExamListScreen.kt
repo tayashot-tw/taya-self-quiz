@@ -489,9 +489,9 @@ private fun GenerateMockDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("AI 生成全新類似題", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(
-                            text = if (aiEnabled) "依據原考卷考點重新出題" else "需先在右上角設定填入 AI API Key",
+                            text = if (aiEnabled) "⚠️ 會將參考題目傳送至外部 AI 伺服器，機敏題庫請勿開啟" else "需先在右上角設定登入 AI（機敏題庫請維持關閉）",
                             fontSize = 12.sp,
-                            color = TextSecondary
+                            color = if (aiEnabled) Color(0xFFB45309) else TextSecondary
                         )
                     }
                     Switch(

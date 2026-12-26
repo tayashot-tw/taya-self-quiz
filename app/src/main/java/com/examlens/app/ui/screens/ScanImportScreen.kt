@@ -227,15 +227,31 @@ fun ScanImportScreen(
                     if (scanState.targetAppendExamId != null) "加題到現有題庫" else "匯入考卷",
                     style = MaterialTheme.typography.headlineMedium
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (aiSettings.isAiEnabled) {
-                        "目前使用「AI 增強辨識」，拍照或選文件即可自動整理題目與解答！"
-                    } else {
-                        "目前使用「離線內建辨識」，免連網即可辨識照片、PDF、Word 與文字檔。（到右上角設定加入 API Key 可升級 AI 辨識）"
-                    },
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Spacer(Modifier.height(6.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (aiSettings.isAiEnabled) FillAmberBg else TfGreenBg
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (aiSettings.isAiEnabled) FillAmber.copy(alpha = 0.5f) else TfGreen.copy(alpha = 0.4f)
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (aiSettings.isAiEnabled) {
+                            "⚠️ 目前已開啟雲端 AI 辨識：匯入的考卷圖片與文字將傳送至外部 AI 伺服器處理。若為機敏／內部題庫，請先至右上角設定登出並切回「離線內建模式」！"
+                        } else {
+                            "🔒 純本機離線安全模式：考卷照片、文件與題庫 100% 在手機本機處理與儲存，不會上傳任何外部伺服器。"
+                        },
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = if (aiSettings.isAiEnabled) Color(0xFF92400E) else Color(0xFF065F46),
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
 
             item {

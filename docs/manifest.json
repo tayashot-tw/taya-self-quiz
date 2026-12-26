@@ -1,0 +1,18 @@
+{
+  "name": "智考通 ExamLens（純本機安全版）",
+  "short_name": "智考通",
+  "description": "純本機儲存的考卷辨識、五大題型模擬考、自動批改、單題裁切對照與錯題組卷 PWA",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#2563EB",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
