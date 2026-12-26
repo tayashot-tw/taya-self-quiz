@@ -140,7 +140,7 @@ fun ExamLensRoot(viewModel: MainViewModel) {
             topBar = {
                 if (isMainTab) {
                     TopAppBar(
-                        title = { Text("智考通", fontWeight = FontWeight.Bold) },
+                        title = { Text("手機刷題不求人", fontWeight = FontWeight.Bold) },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
                         actions = {
                             IconButton(onClick = { navController.navigate(Routes.SETTINGS) }) {

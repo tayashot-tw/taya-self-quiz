@@ -95,7 +95,7 @@ async function callAiPrompt(settings, prompt, base64Jpegs = []) {
   if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey.trim()}`;
   if (settings.provider === 'OPENROUTER') {
     headers['HTTP-Referer'] = location.href;
-    headers['X-Title'] = 'ExamLens Web';
+    headers['X-Title'] = 'TayaSelfQuiz Web';
   }
   const resp = await fetch(url, {
     method: 'POST',

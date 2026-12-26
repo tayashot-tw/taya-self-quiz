@@ -1,10 +1,11 @@
-# 智考通 ExamLens
+# 手機刷題不求人（TayaSelfQuiz）
 
-一款專為繁體中文備考打造的 **Android 考卷掃描辨識、模擬出題、自動批改與錯題自動組卷 App**。  
-採用直覺三步驟介面設計，完全免費無廣告；預設**離線即用**，亦支援選配 **Google Gemini / OpenRouter AI 引擎**解鎖高精度多模態解析與出題。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> 🌐 **網頁版／iPhone・iPad PWA（免安裝、純本機儲存）**：https://tayashot-tw.github.io/ExamLens/  
-> 📥 **Android APK 下載**：請前往右側 [Releases 頁面](../../releases/latest) 下載最新版 `ExamLens-v1.6.1.apk`（支援 Android 8.0 以上）。
+一款專為繁體中文備考打造的 **Android 考卷掃描辨識、五大題型模擬考、自動批改、單題裁切原圖對照與近幾次錯題自動組卷工具**，同時提供 **iPhone／iPad／電腦免安裝純本機 PWA 網頁版**！
+
+> 🌐 **網頁版／iPhone・iPad PWA（免安裝、純本機儲存）**：https://tayashot-tw.github.io/taya-self-quiz/  
+> 📥 **Android APK 下載**：請前往右側 [Releases 頁面](../../releases/latest) 下載最新版 `SelfQuiz-v1.7.0.apk`（支援 Android 8.0 以上）。
 
 > ⚠️ **資安與機敏題庫提醒**：  
 > - **離線安全模式（預設）**：Android APK 與網頁版（IndexedDB）皆為**零後端架構**，題庫、照片與錯題 100% 儲存在您自己的裝置本機，不經過任何中繼伺服器。  
@@ -34,7 +35,7 @@
 ## 核心功能
 
 ### 1. 拍照與多格式文件辨識（支援五大題型）
-- 支援 **相機拍照**（自動修正 EXIF 方向）、**相簿多張圖片**、**PDF**、**Word（`.docx`）**、**TXT** 與 **直接貼上文字**。
+- 支援 **相機拍照**（EXIF 自動轉正）、**相簿多張圖片**、**PDF**、**Word（`.docx`）**、**TXT** 與 **直接貼上文字**。
 - 完整支援五大題型：**是非題**、**單選題**、**多選題（複選題，支援 A～E）**、**填充題**、**問答題**。
 - **跨圖片自動關聯「題目頁 ↔ 解答頁」**：多張圖片中若題目與解答分開在不同頁面（不論順序），系統自動依題號配對答案，並自動辨識多選／是非題型；辨識檢查頁亦提供「**選圖掃解答頁**」與「**批次貼上官方解答**」。
 - **專業考卷友善**：嚴格忠實原卷禁止 AI 自行編造選項，清楚標示「✓ 原卷／已確認答案」與「⚠️ AI 推論參考」，亦可直接關閉 AI 試填答案。
@@ -54,17 +55,7 @@
 - 答錯題目自動收錄至錯題本，支援 **清單複習** 與 **翻卡背題**（可標記「已精熟」）。
 - **一鍵將近幾次錯題自動編成新考卷**：可篩選「最近 1 / 3 / 5 次或全部測驗」、勾選題型、自動排除已精熟題目，一鍵組卷重考或匯出 PDF。
 
-### 5. 混合引擎（離線即用 ＋ 帳號登入升級 AI）
-- **離線內建模式（預設）**：內建 Google ML Kit 中英文離線文字辨識，不連網、免帳號即可使用全部核心流程。
-- **AI 增強模式（選配）**：支援 **OpenRouter OAuth 2.0 PKCE 帳號一鍵登入自動匯入**、**Google AI Studio 3 步驟精靈（自動偵測 `AQ.` / `AIza` 金鑰）** 與附教學之手動設定；原生支援最新 **Gemini 3.5 Flash-Lite / Flash** 與 404 自動備援。
-
 ---
-
-## 技術架構
-- **語言與 UI**：Kotlin + Jetpack Compose + Material 3
-- **本機資料庫**：Room（含自動版本遷移）
-- **離線 OCR 與文件處理**：Google ML Kit Chinese Text Recognition、Android `PdfRenderer`、`PdfDocument`、原生 ZIP/XML `.docx` 解析
-- **AI 與登入**：OkHttp + Gson、Gemini / OpenAI-compatible Multimodal REST API、RFC 8252 Loopback OAuth 2.0 PKCE + Chrome Custom Tabs
 
 ## 本機自行編譯
 
@@ -80,7 +71,14 @@ Windows PowerShell：
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-編譯完成之 APK 位於 `app/build/outputs/apk/debug/app-debug.apk`。
+---
+
+## 授權與免責聲明
+
+- 本專案原創程式碼採用 **[MIT License](LICENSE)** 開源授權。
+- 所引用之第三方開源套件（Apache 2.0 / EPL 1.0）及 Google ML Kit 專有條款詳見 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**。
+- 本專案為獨立開源學習輔助工具，與 Google、OpenAI、OpenRouter 或任何考試機構均無官方隸屬或背書關係；相關名稱與商標歸各原權利人所有。
+- 本工具僅供個人學習與複習用途，使用者自行掃描、匯入或分享之考卷與教材，請務必遵守相關著作權法規及所屬單位資安規範。
 
 ---
 
@@ -89,4 +87,3 @@ Windows PowerShell：
 如果這個專案對你有幫助，歡迎請我喝杯咖啡支持持續開發與維護：
 
 - **PayPal.Me**: <https://paypal.me/tayashot>
-

@@ -101,7 +101,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "智考通 ExamLens",
+                        text = "手機刷題不求人",
                         color = Color.White,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold

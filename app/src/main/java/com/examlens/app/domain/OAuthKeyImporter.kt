@@ -304,7 +304,7 @@ object OAuthKeyImporter {
         <head>
             <meta charset="UTF-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <title>智考通登入成功</title>
+            <title>手機刷題不求人登入成功</title>
             <style>
                 body { font-family: sans-serif; background: #F8FAFC; color: #0F172A; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
                 .card { background: #FFF; border-radius: 20px; padding: 28px; max-width: 360px; width: 100%; text-align: center; box-shadow: 0 8px 24px rgba(15,23,42,0.08); }
@@ -314,15 +314,15 @@ object OAuthKeyImporter {
                 a.btn { display: inline-block; background: #2563EB; color: #FFF; text-decoration: none; padding: 12px 24px; border-radius: 12px; font-weight: bold; font-size: 15px; }
             </style>
             <script>
-                setTimeout(function() { window.location.href = "examlens://auth-done?status=ok"; }, 450);
+                setTimeout(function() { window.location.href = "tayaselfquiz://auth-done?status=ok"; }, 450);
             </script>
         </head>
         <body>
             <div class="card">
                 <div class="icon">✅</div>
                 <h1>帳號登入成功！</h1>
-                <p>已自動將您的 AI 金鑰安全導入「智考通」，正在為您返回 App...</p>
-                <a class="btn" href="examlens://auth-done?status=ok">返回智考通 App</a>
+                <p>已自動將您的 AI 金鑰安全導入「手機刷題不求人」，正在為您返回 App...</p>
+                <a class="btn" href="tayaselfquiz://auth-done?status=ok">返回手機刷題不求人</a>
             </div>
         </body>
         </html>
@@ -346,7 +346,7 @@ object OAuthKeyImporter {
             <div class="card">
                 <h1>登入未完成</h1>
                 <p>$reason</p>
-                <a class="btn" href="examlens://auth-done?status=cancel">返回智考通 App</a>
+                <a class="btn" href="tayaselfquiz://auth-done?status=cancel">返回手機刷題不求人</a>
             </div>
         </body>
         </html>

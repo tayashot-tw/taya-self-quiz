@@ -402,7 +402,7 @@ export const LocalDB = {
       this.getAll('wrongRecords')
     ]);
     return JSON.stringify(
-      { app: 'ExamLens', version: '1.6.1', exportedAt: Date.now(), exams, questions, attempts, attemptAnswers, wrongRecords },
+      { app: 'TayaSelfQuiz', version: '1.7.0', exportedAt: Date.now(), exams, questions, attempts, attemptAnswers, wrongRecords },
       null,
       2
     );

@@ -375,7 +375,7 @@ function renderHome(el) {
   el.innerHTML = `
     <div class="hero">
       <div class="row-between">
-        <h1>智考通 ExamLens</h1>
+        <h1>手機刷題不求人</h1>
         <span style="background:rgba(255,255,255,0.2);padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;">網頁 / iOS PWA 版</span>
       </div>
       <p>拍考卷 → 做模擬考自動批改 → 錯題編成新考卷，iPhone／iPad／電腦免安裝直接用！</p>
@@ -1745,7 +1745,7 @@ function renderSettings(el) {
       </div>
     </div>
 
-    <div class="muted small" style="text-align:center;">智考通 ExamLens Web PWA v1.6.1 · 純本機零後端架構</div>
+    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.7.0 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
   `;
 
   $('#btn-set-back').onclick = () => navigate('home');
@@ -1799,7 +1799,7 @@ function renderSettings(el) {
     const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `ExamLens_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `SelfQuiz_Backup_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     showToast('已匯出本機題庫備份檔！');
   };

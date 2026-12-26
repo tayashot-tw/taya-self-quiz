@@ -393,8 +393,8 @@ class AiExamService {
 
         if (settings.provider == AiProvider.OPENROUTER) {
             requestBuilder
-                .header("HTTP-Referer", "https://examlens.app")
-                .header("X-Title", "ExamLens")
+                .header("HTTP-Referer", "https://tayashot-tw.github.io/taya-self-quiz/")
+                .header("X-Title", "TayaSelfQuiz")
         }
         val request = requestBuilder.build()
 

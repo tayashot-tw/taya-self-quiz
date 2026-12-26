@@ -469,7 +469,7 @@ fun SettingsScreen(
 
                     MiniStepRow("1", "打開 Google AI Studio 並用 Google 帳號登入")
                     MiniStepRow("2", "點「Create API key」建立後，點旁邊「Copy 複製圖示」")
-                    MiniStepRow("3", "切回智考通自動感應匯入（或點一鍵匯入按鈕）")
+                    MiniStepRow("3", "切回「手機刷題不求人」自動感應匯入（或點一鍵匯入按鈕）")
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -747,8 +747,8 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "智考通 ExamLens v1.6.1",
-            fontSize = 12.sp,
+            text = "手機刷題不求人 v1.7.0（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
+            fontSize = 11.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
