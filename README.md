@@ -2,6 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+[AI 維護交接文件](./HANDOFF.md) · 內含可直接貼給下一位 AI 的開場文字、程式索引、測試指令與待驗證項目。
+
 一款專為繁體中文備考打造的 **Android 考卷掃描辨識、五大題型模擬考、自動批改、單題裁切原圖對照與近幾次錯題自動組卷工具**，同時提供 **iPhone／iPad／電腦免安裝純本機 PWA 網頁版**！
 
 > 🌐 **網頁版／iPhone・iPad PWA（免安裝、純本機儲存）**：https://tayashot-tw.github.io/taya-self-quiz/  
