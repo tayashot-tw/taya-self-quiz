@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.examlens.app.ExamLensApp
 import com.examlens.app.data.model.AiProvider
+import com.examlens.app.data.model.LocalModel
+import com.examlens.app.data.model.RecognitionMode
 import com.examlens.app.data.model.AnswerSource
 import com.examlens.app.data.model.AttemptAnswerEntity
 import com.examlens.app.data.model.AttemptEntity
@@ -20,6 +22,7 @@ import com.examlens.app.domain.BackupExportSummary
 import com.examlens.app.domain.BackupImportSummary
 import com.examlens.app.domain.DetectedClipboardKey
 import com.examlens.app.domain.ExamParser
+import com.examlens.app.domain.LocalRecognition
 import com.examlens.app.domain.MockExamGenerator
 import com.examlens.app.domain.OAuthKeyImporter
 import com.examlens.app.domain.OcrPageResult
@@ -45,6 +48,8 @@ data class ScanEditorState(
     val examSubject: String = "一般科目",
     val drafts: List<QuestionDraft> = emptyList(),
     val usedAi: Boolean = false,
+    val recognitionNote: String = "",
+    val canStopLocalAi: Boolean = false,
     val targetAppendExamId: Long? = null,
     val targetAppendExamTitle: String = "",
     val allowAiInferAnswers: Boolean = true,
@@ -94,7 +99,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     ) { e, q, a, w ->
         DashboardStats(
             examCount = e.size,
-            totalQuestionCount = q.size,
+            totalQuestionCount = MockExamGenerator.bankQuestions(e, q).size,
             attemptCount = a.size,
             unmasteredWrongCount = w.count { !it.mastered }
         )
@@ -102,6 +107,19 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
 
     private val _aiSettings = MutableStateFlow(prefs.loadAiSettings())
     val aiSettings: StateFlow<AiSettings> = _aiSettings.asStateFlow()
+    val localModels = LocalModelController(app, viewModelScope, ::selectRecognition)
+    @Volatile private var stopLocal = false
+
+    fun stopLocalRecognition() {
+        stopLocal = true
+        _scanState.update { it.copy(canStopLocalAi = false, statusText = "本段結束後改用內建離線辨識…") }
+    }
+
+    fun selectRecognition(mode: RecognitionMode) {
+        val settings = _aiSettings.value.copy(mode = mode)
+        prefs.saveAiSettings(settings)
+        _aiSettings.value = settings
+    }
 
     private val _scanState = MutableStateFlow(ScanEditorState())
     val scanState: StateFlow<ScanEditorState> = _scanState.asStateFlow()
@@ -160,12 +178,14 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
 
     fun startOpenRouterAccountLogin(onLaunchBrowser: (String) -> Unit) {
         if (_isOAuthLoggingIn.value) return
+        val initialSettings = _aiSettings.value
         viewModelScope.launch {
             _isOAuthLoggingIn.value = true
             val result = OAuthKeyImporter.performOpenRouterPkceLogin(
                 onAuthUrlReady = onLaunchBrowser
             )
             _isOAuthLoggingIn.value = false
+            if (_aiSettings.value !== initialSettings) return@launch
             result.onSuccess { imported ->
                 val newSettings = AiSettings(
                     provider = AiProvider.OPENROUTER,
@@ -246,12 +266,13 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     // ---- Scan & Import ----
     fun importImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val settings = _aiSettings.value
         viewModelScope.launch {
             _scanState.update { it.copy(isProcessing = true, statusText = "正在讀取照片並辨識文字...") }
             runCatching {
                 val doc = app.documentExtractor.loadImages(uris)
                 if (doc.pageBitmaps.isEmpty()) error("無法讀取所選照片，請重試。")
-                processImportedContent(doc.displayName, doc.rawText, doc.pageBitmaps)
+                processImportedContent(doc.displayName, doc.rawText, doc.pageBitmaps, settings)
             }.onFailure { err ->
                 _scanState.update { it.copy(isProcessing = false, statusText = "") }
                 showMessage("辨識失敗：${err.message}")
@@ -260,6 +281,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     }
 
     fun importDocument(uri: Uri) {
+        val settings = _aiSettings.value
         viewModelScope.launch {
             // If user picked a full backup (.zip or .json), restore directly without OCR!
             if (app.documentExtractor.isZipUri(uri) || app.documentExtractor.isJsonUri(uri)) {
@@ -286,14 +308,21 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
 
                     val cleanTitle = streamed.displayName.substringBeforeLast('.').ifBlank { "匯入PDF考卷" }
                     val isExportedFormat = ExamParser.isExportedExamFormat(streamed.fullText)
-                    val settings = _aiSettings.value
+                    settings.localModel?.let { model ->
+                        streamed.previewBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                        val limit = if (streamed.totalPages > streamed.processedPages)
+                            "原檔共 ${streamed.totalPages} 頁，只處理前 ${streamed.processedPages} 頁。" else ""
+                        processLocalImport(model, cleanTitle, streamed.fullText, streamed.savedPagePaths, streamed.ocrPages, limit)
+                        return@runCatching
+                    }
 
                     // Use AI Vision ONLY for small (<= 6 pages) non-exported PDFs when AI is enabled
-                    if (!isExportedFormat && streamed.previewBitmaps.isNotEmpty() && settings.isAiEnabled) {
+                    if (!isExportedFormat && streamed.previewBitmaps.isNotEmpty() && settings.isCloudEnabled) {
                         processImportedContent(
                             displayName = streamed.displayName,
                             initialText = streamed.fullText,
                             bitmaps = streamed.previewBitmaps,
+                            settings = settings,
                             preSavedPagePaths = streamed.savedPagePaths,
                             preOcrPages = streamed.ocrPages
                         )
@@ -363,7 +392,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
                 if (doc.rawText.isBlank() && doc.pageBitmaps.isEmpty()) {
                     error("檔案中找不到可辨識的文字或頁面。")
                 }
-                processImportedContent(doc.displayName, doc.rawText, doc.pageBitmaps)
+                processImportedContent(doc.displayName, doc.rawText, doc.pageBitmaps, settings)
             }.onFailure { err ->
                 _scanState.update { it.copy(isProcessing = false, statusText = "") }
                 showMessage("匯入失敗：${err.message}")
@@ -372,6 +401,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     }
 
     fun parsePastedText(text: String) {
+        val settings = _aiSettings.value
         if (text.isBlank()) {
             showMessage("請先貼上考卷文字")
             return
@@ -379,7 +409,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
         viewModelScope.launch {
             _scanState.update { it.copy(isProcessing = true, statusText = "正在分析題目與題型...") }
             runCatching {
-                processImportedContent("貼上文字考卷", text, emptyList())
+                processImportedContent("貼上文字考卷", text, emptyList(), settings)
             }.onFailure { err ->
                 _scanState.update { it.copy(isProcessing = false, statusText = "") }
                 showMessage("解析失敗：${err.message}")
@@ -387,16 +417,45 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
         }
     }
 
+    private suspend fun processLocalImport(
+        model: LocalModel, title: String, raw: String, paths: List<String>,
+        pages: List<OcrPageResult>, note: String = ""
+    ) {
+        val texts = pages.map { it.text }.ifEmpty { listOf(raw) }
+        stopLocal = false
+        val result = try {
+            if (ExamParser.isExportedExamFormat(raw)) {
+                LocalRecognition(null, "已使用專用格式讀取 App 匯出的考卷。")
+            } else {
+                localModels.recognizer.recognize(model, texts, paths, title, progress = { message ->
+                    _scanState.update { it.copy(statusText = message, canStopLocalAi = !stopLocal) }
+                }, stop = { stopLocal })
+            }
+        } finally {
+            _scanState.update { it.copy(canStopLocalAi = false) }
+        }
+        val parsed = result.exam ?: ExamParser.parsePages(texts, title)
+        _scanState.update { it.copy(statusText = "正在保留原卷並裁切單題圖片…") }
+        val drafts = QuestionCropper.cropAndAttachFromSavedPages(app, parsed.questions, paths, pages, raw)
+        val previous = _scanState.value
+        _scanState.value = ScanEditorState(
+            rawRecognizedText = raw, examTitle = parsed.suggestedTitle, examSubject = parsed.suggestedSubject,
+            drafts = drafts, usedAi = result.exam != null, recognitionNote = result.message + note,
+            targetAppendExamId = previous.targetAppendExamId, targetAppendExamTitle = previous.targetAppendExamTitle,
+            allowAiInferAnswers = previous.allowAiInferAnswers, sourceImagePaths = paths
+        )
+        showMessage(if (drafts.isEmpty()) "未能拆出題目，請核對原文或手動加題。" else "已離線整理 ${drafts.size} 題，請核對原卷。")
+    }
+
     private suspend fun processImportedContent(
         displayName: String,
         initialText: String,
         bitmaps: List<android.graphics.Bitmap>,
+        settings: AiSettings,
         preSavedPagePaths: List<String>? = null,
         preOcrPages: List<OcrPageResult>? = null
     ) {
         val cleanTitle = displayName.substringBeforeLast('.').ifBlank { "掃描考卷" }
-        val settings = _aiSettings.value
-
         // Persist original page images to private storage so users can inspect them after grading!
         val savedSourceImagePaths = preSavedPagePaths ?: if (bitmaps.isNotEmpty()) {
             app.documentExtractor.persistSourceBitmaps(bitmaps)
@@ -415,12 +474,18 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
             }
         }
 
+        settings.localModel?.let { model ->
+            bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+            check(savedSourceImagePaths.size == bitmaps.size) { "無法儲存全部原卷，請確認手機空間。" }
+            processLocalImport(model, cleanTitle, ocrText, savedSourceImagePaths, ocrPages)
+            return
+        }
         val prevTargetId = _scanState.value.targetAppendExamId
         val prevTargetTitle = _scanState.value.targetAppendExamTitle
         val allowInfer = _scanState.value.allowAiInferAnswers
 
-        // If AI is enabled, let AI do high-accuracy exam structuring (with high-res images directly!)
-        if (settings.isAiEnabled) {
+        // A change of mode during file loading must never opt an import into cloud processing.
+        if (settings.isCloudEnabled && _aiSettings.value == settings) {
             _scanState.update {
                 it.copy(
                     statusText = if (bitmaps.size > 2) {
@@ -567,6 +632,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
     }
 
     fun importAnswerSheetImages(uris: List<Uri>) {
+        val settings = _aiSettings.value
         if (uris.isEmpty()) return
         val currentDrafts = _scanState.value.drafts
         if (currentDrafts.isEmpty()) return
@@ -577,9 +643,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
                 val doc = app.documentExtractor.loadImages(uris)
                 if (doc.pageBitmaps.isEmpty()) error("無法讀取解答頁圖片")
                 val ocrDoc = app.ocrEngine.recognizeBitmapsWithBoxes(doc.pageBitmaps)
-                val settings = _aiSettings.value
-
-                val answerMap = if (settings.isAiEnabled) {
+                val answerMap = if (settings.isCloudEnabled && _aiSettings.value == settings) {
                     app.aiExamService.extractAnswerKeyFromImagesWithAi(
                         settings = settings,
                         bitmaps = doc.pageBitmaps,
@@ -698,7 +762,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
 
     // ---- Mock Exam Generation ----
     fun generateMockExam(
-        sourceExamId: Long?, // null = all questions
+        sourceExamId: Long?, // null = original bank, excluding generated papers
         title: String,
         targetCount: Int,
         allowedTypes: Set<QuestionType>,
@@ -713,14 +777,14 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
                 val pool = if (sourceExamId != null) {
                     repo.getQuestionsForExam(sourceExamId)
                 } else {
-                    repo.getAllQuestions()
+                    MockExamGenerator.bankQuestions(repo.getAllExams(), repo.getAllQuestions())
                 }
                 if (pool.isEmpty()) {
                     showMessage("題庫目前是空的，請先匯入考卷或載入範例考卷！")
                     return@launch
                 }
 
-                val drafts = if (useAiNewVariants && _aiSettings.value.isAiEnabled) {
+                val drafts = if (useAiNewVariants && _aiSettings.value.isCloudEnabled) {
                     val aiRes = app.aiExamService.generateMockQuestionsWithAi(
                         settings = _aiSettings.value,
                         sourceQuestions = pool,
@@ -760,7 +824,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
                 }
 
                 val finalTitle = title.ifBlank {
-                    if (useAiNewVariants && _aiSettings.value.isAiEnabled) "AI 模擬考卷" else "模擬考卷"
+                    if (useAiNewVariants && _aiSettings.value.isCloudEnabled) "AI 模擬考卷" else "模擬考卷"
                 }
                 val newExamId = repo.saveExamWithDrafts(
                     title = finalTitle,

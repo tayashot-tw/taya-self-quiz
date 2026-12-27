@@ -39,7 +39,7 @@ class AiExamService {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun testConnection(settings: AiSettings): Result<String> = withContext(Dispatchers.IO) {
-        if (!settings.isAiEnabled) {
+        if (!settings.isCloudEnabled) {
             return@withContext Result.failure(IllegalStateException("尚未設定 AI 模式或 API Key"))
         }
         runCatching {
@@ -60,7 +60,7 @@ class AiExamService {
         fallbackTitle: String,
         inferMissingAnswers: Boolean = true
     ): Result<ParsedExamResult> = withContext(Dispatchers.IO) {
-        if (!settings.isAiEnabled) {
+        if (!settings.isCloudEnabled) {
             return@withContext Result.failure(IllegalStateException("AI 模式未啟用"))
         }
         runCatching {
@@ -144,7 +144,7 @@ class AiExamService {
         bitmaps: List<Bitmap>,
         ocrText: String
     ): Result<Map<Int, AnswerKeyEntry>> = withContext(Dispatchers.IO) {
-        if (!settings.isAiEnabled) {
+        if (!settings.isCloudEnabled) {
             return@withContext Result.failure(IllegalStateException("AI 模式未啟用"))
         }
         runCatching {
@@ -170,7 +170,7 @@ class AiExamService {
         requestedTypes: Set<QuestionType>,
         decodeOptions: (String) -> List<String>
     ): Result<List<QuestionDraft>> = withContext(Dispatchers.IO) {
-        if (!settings.isAiEnabled) {
+        if (!settings.isCloudEnabled) {
             return@withContext Result.failure(IllegalStateException("AI 模式未啟用"))
         }
         runCatching {
@@ -207,7 +207,7 @@ class AiExamService {
         keywords: List<String>,
         userAnswer: String
     ): Result<AiGradeOutcome> = withContext(Dispatchers.IO) {
-        if (!settings.isAiEnabled) {
+        if (!settings.isCloudEnabled) {
             return@withContext Result.failure(IllegalStateException("AI 模式未啟用"))
         }
         runCatching {

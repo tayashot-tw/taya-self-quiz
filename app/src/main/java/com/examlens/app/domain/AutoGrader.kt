@@ -20,7 +20,7 @@ class AutoGrader(
             val userAns = userAnswers[q.id]?.trim().orEmpty()
             val keywords = decodeKeywords(q.keywordsJson)
 
-            if (q.type == QuestionType.SHORT_ANSWER && userAns.isNotBlank() && aiSettings.isAiEnabled && aiExamService != null) {
+            if (q.type == QuestionType.SHORT_ANSWER && userAns.isNotBlank() && aiSettings.isCloudEnabled && aiExamService != null) {
                 val aiRes = aiExamService.gradeShortAnswerWithAi(
                     settings = aiSettings,
                     questionPrompt = q.prompt,

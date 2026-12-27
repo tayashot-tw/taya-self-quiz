@@ -1,6 +1,8 @@
 package com.examlens.app.domain
 
 import com.examlens.app.data.model.QuestionDraft
+import com.examlens.app.data.model.ExamEntity
+import com.examlens.app.data.model.ExamSourceType
 import com.examlens.app.data.model.QuestionEntity
 import com.examlens.app.data.model.QuestionType
 import kotlin.random.Random
@@ -10,6 +12,13 @@ import kotlin.random.Random
  * and automatic answer letter remapping so the mock exam feels fresh even offline!).
  */
 object MockExamGenerator {
+
+    // Derived papers keep their snapshots for replay, but never feed the whole bank again.
+    fun bankQuestions(exams: List<ExamEntity>, questions: List<QuestionEntity>): List<QuestionEntity> {
+        val bankIds = exams.filter { it.sourceType == ExamSourceType.SCANNED || it.sourceType == ExamSourceType.SAMPLE }
+            .mapTo(hashSetOf()) { it.id }
+        return questions.filter { it.examId in bankIds }
+    }
 
     fun buildOfflineMockDrafts(
         sourceQuestions: List<QuestionEntity>,

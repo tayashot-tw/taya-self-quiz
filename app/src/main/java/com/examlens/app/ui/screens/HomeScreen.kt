@@ -73,6 +73,7 @@ fun HomeScreen(
 ) {
     val stats by viewModel.stats.collectAsState()
     val aiSettings by viewModel.aiSettings.collectAsState()
+    val models by viewModel.localModels.state.collectAsState()
     val attempts by viewModel.attempts.collectAsState()
 
     Column(
@@ -112,7 +113,12 @@ fun HomeScreen(
                         modifier = Modifier.clickable(onClick = onGoSettings)
                     ) {
                         Text(
-                            text = if (aiSettings.isAiEnabled) "✨ AI 已登入" else "📱 離線模式 · 登入 AI",
+                            text = when {
+                                aiSettings.isCloudEnabled -> "雲端 AI · 設定"
+                                models.ready.contains(aiSettings.localModel) -> "本機 ${aiSettings.localModel} · 設定"
+                                models.downloading -> "模型下載中"
+                                else -> "離線 · AI 設定"
+                            },
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,

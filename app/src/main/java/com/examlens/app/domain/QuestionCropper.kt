@@ -298,7 +298,7 @@ object QuestionCropper {
                 if (pagePath != null) {
                     add(pagePath)
                 } else if (crop == null) {
-                    addAll(savedPagePaths.take(3))
+                    addAll(savedPagePaths)
                 }
             }
             draft.copy(

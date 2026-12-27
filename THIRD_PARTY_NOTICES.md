@@ -11,6 +11,8 @@
 | Kotlin Standard Library & kotlinx.coroutines | Apache License 2.0 | Kotlin 語言與協程支援 |
 | OkHttp (`com.squareup.okhttp3:okhttp`) | Apache License 2.0 | HTTP 網路通訊函式庫 |
 | Gson (`com.google.code.gson:gson`) | Apache License 2.0 | JSON 序列化／反序列化 |
+| [Google LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) (`litertlm-android`) | Apache License 2.0 | Android 本機模型推論 |
+| Gemma 4 [E2B](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) 與 [E4B](https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm) | Apache License 2.0 | 使用者選擇後直接下載的模型，不隨 APK 或題庫備份散布 |
 | Google ML Kit Text Recognition Chinese (`com.google.mlkit:text-recognition-chinese`) | [Google ML Kit Terms of Service](https://developers.google.com/ml-kit/terms) | Google 提供之裝置端離線文字辨識專有函式庫（僅透過 Gradle 依賴於編譯階段整合，本儲存庫不含其原始碼或模型檔案） |
 | JUnit 4 (`junit:junit`, 僅測試階段使用) | Eclipse Public License 1.0 | 單元測試框架（不打包進正式 APK） |
 

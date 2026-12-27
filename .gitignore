@@ -9,6 +9,9 @@ local.properties
 
 # Gradle & build outputs
 .gradle/
+.kotlin/
+*.litertlm
+*.litertlm.part
 build/
 app/build/
 captures/

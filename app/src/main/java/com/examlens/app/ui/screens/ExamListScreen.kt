@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.examlens.app.data.model.ExamEntity
 import com.examlens.app.data.model.QuestionType
+import com.examlens.app.data.model.QuestionEntity
+import com.examlens.app.domain.MockExamGenerator
 import com.examlens.app.ui.components.ExamSourceBadge
 import com.examlens.app.ui.components.FriendlyEmptyState
 import com.examlens.app.ui.components.formatTimeShort
@@ -138,7 +140,7 @@ fun ExamListScreen(
                             color = EssayPurple
                         )
                         Text(
-                            text = if (aiSettings.isAiEnabled) {
+                            text = if (aiSettings.isCloudEnabled) {
                                 "可選「AI 出全新類似題」或「題庫隨機抽題組卷」"
                             } else {
                                 "自動從現有題庫抽題、打亂題序與選項生成新模擬卷"
@@ -312,9 +314,8 @@ fun ExamListScreen(
     if (showMockDialog) {
         GenerateMockDialog(
             exams = exams,
-            totalQuestionsCount = allQuestions.size,
-            availableTypes = allQuestions.map { it.type }.toSet().ifEmpty { QuestionType.entries.toSet() },
-            aiEnabled = aiSettings.isAiEnabled,
+            questions = allQuestions,
+            aiEnabled = aiSettings.isCloudEnabled,
             onDismiss = { showMockDialog = false },
             onGenerate = { sourceId, title, count, types, useAi, shuffle, minutes ->
                 showMockDialog = false
@@ -377,8 +378,7 @@ fun ExamListScreen(
 @Composable
 private fun GenerateMockDialog(
     exams: List<ExamEntity>,
-    totalQuestionsCount: Int,
-    availableTypes: Set<QuestionType>,
+    questions: List<QuestionEntity>,
     aiEnabled: Boolean,
     onDismiss: () -> Unit,
     onGenerate: (
@@ -392,9 +392,15 @@ private fun GenerateMockDialog(
     ) -> Unit
 ) {
     var selectedExamId by remember { mutableStateOf<Long?>(null) }
+    val bank = remember(exams, questions) { MockExamGenerator.bankQuestions(exams, questions) }
+    val source = remember(selectedExamId, questions, bank) {
+        if (selectedExamId == null) bank else questions.filter { it.examId == selectedExamId }
+    }
+    val totalQuestionsCount = source.size
+    val availableTypes = source.map { it.type }.toSet()
     var title by remember { mutableStateOf("模擬考卷") }
-    var countSlider by remember { mutableFloatStateOf(minOf(10, totalQuestionsCount.coerceAtLeast(1)).toFloat()) }
-    var selectedTypes by remember { mutableStateOf(availableTypes) }
+    var countSlider by remember(selectedExamId, totalQuestionsCount) { mutableFloatStateOf(minOf(10, totalQuestionsCount.coerceAtLeast(1)).toFloat()) }
+    var selectedTypes by remember(selectedExamId, availableTypes) { mutableStateOf(availableTypes) }
     var useAi by remember { mutableStateOf(aiEnabled) }
     var shuffle by remember { mutableStateOf(true) }
     var timeLimit by remember { mutableStateOf(15) }
@@ -422,7 +428,7 @@ private fun GenerateMockDialog(
                     FilterChip(
                         selected = selectedExamId == null,
                         onClick = { selectedExamId = null },
-                        label = { Text("全部題庫") }
+                        label = { Text("全部題庫（${bank.size} 題）") }
                     )
                     exams.take(6).forEach { exam ->
                         FilterChip(
@@ -433,6 +439,8 @@ private fun GenerateMockDialog(
                     }
                 }
 
+                Text(if (selectedExamId == null) "全部題庫只計入匯入卷與範例卷。"
+                    else "這份考卷共 $totalQuestionsCount 題。", fontSize = 12.sp, color = TextSecondary)
                 Text("包含題型", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     QuestionType.entries.forEach { t ->

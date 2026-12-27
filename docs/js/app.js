@@ -1,6 +1,7 @@
 import { LocalDB } from './db.js';
 import {
   QUESTION_TYPES,
+  bankQuestions,
   parseExamText,
   parsePages,
   parseBatchOfficialAnswers,
@@ -380,7 +381,7 @@ function renderHome(el) {
       </div>
       <p>拍考卷 → 做模擬考自動批改 → 錯題編成新考卷，iPhone／iPad／電腦免安裝直接用！</p>
       <div class="stat-grid">
-        <div class="stat-box"><strong>${state.questions.length} 題</strong><span>題庫題數</span></div>
+        <div class="stat-box"><strong>${bankQuestions(state.exams, state.questions).length} 題</strong><span>題庫題數</span></div>
         <div class="stat-box"><strong>${state.attempts.length} 次</strong><span>已考次數</span></div>
         <div class="stat-box"><strong>${unmastered} 題</strong><span>待複習錯題</span></div>
       </div>
@@ -880,7 +881,8 @@ function renderExams(el) {
 
 function openGenerateMockModal() {
   if (!state.questions.length) return showToast('題庫是空的，請先匯入考卷或載入範例考卷！');
-  const existingTypes = new Set(state.questions.map((q) => q.type));
+  const bank = bankQuestions(state.exams, state.questions);
+  const existingTypes = new Set(bank.map((q) => q.type));
   const aiOn = isAiActive(state.aiSettings);
   let selectedSource = 'ALL';
   let selectedTypes = new Set(existingTypes.size ? existingTypes : Object.keys(QUESTION_TYPES));
@@ -895,7 +897,7 @@ function openGenerateMockModal() {
     <div>
       <label class="field-label">出題來源</label>
       <select id="mock-source">
-        <option value="ALL">全部題庫（共 ${state.questions.length} 題）</option>
+        <option value="ALL">全部題庫（共 ${bank.length} 題，不含模擬卷與錯題卷）</option>
         ${state.exams.map((e) => `<option value="${e.id}">${esc(e.title)}</option>`).join('')}
       </select>
     </div>
@@ -908,8 +910,8 @@ function openGenerateMockModal() {
       </div>
     </div>
     <div>
-      <label class="field-label">題數：<span id="mock-cnt-lbl">${Math.min(10, state.questions.length)}</span> 題</label>
-      <input type="range" id="mock-cnt" min="1" max="${Math.min(50, Math.max(20, state.questions.length))}" value="${Math.min(10, state.questions.length)}" style="width:100%;" />
+      <label class="field-label">題數：<span id="mock-cnt-lbl"></span> 題</label>
+      <input type="range" id="mock-cnt" min="1" style="width:100%;" />
     </div>
     <div class="row-between">
       <div><strong>打亂題目與選項順序</strong><div class="muted small">避免背位置，單選多選皆自動重配答案</div></div>
@@ -930,7 +932,20 @@ function openGenerateMockModal() {
     </div>
   `, (box) => {
     $('#m-cancel', box).onclick = closeModal;
-    $('#mock-source', box).onchange = (e) => { selectedSource = e.target.value; };
+    function updateSource() {
+      selectedSource = $('#mock-source', box).value;
+      const source = selectedSource === 'ALL' ? bank : state.questions.filter(q => q.examId === Number(selectedSource));
+      selectedTypes = new Set(source.map(q => q.type));
+      box.querySelectorAll('#mock-types .chip').forEach(c => c.classList.toggle('active', selectedTypes.has(c.dataset.t)));
+      const slider = $('#mock-cnt', box);
+      slider.max = Math.min(50, Math.max(20, source.length));
+      slider.value = Math.max(1, Math.min(10, source.length));
+      slider.disabled = !source.length;
+      $('#mock-cnt-lbl', box).textContent = source.length ? slider.value : '0';
+      $('#m-go', box).disabled = !source.length;
+    }
+    $('#mock-source', box).onchange = updateSource;
+    updateSource();
     $('#mock-cnt', box).oninput = (e) => { $('#mock-cnt-lbl', box).textContent = e.target.value; };
     box.querySelectorAll('#mock-types .chip').forEach((c) => {
       c.onclick = () => {
@@ -948,7 +963,7 @@ function openGenerateMockModal() {
       closeModal();
 
       const pool = selectedSource === 'ALL'
-        ? state.questions
+        ? bank
         : await LocalDB.getQuestionsForExam(Number(selectedSource));
 
       let drafts;
@@ -1754,7 +1769,7 @@ function renderSettings(el) {
       </div>
     </div>
 
-    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.7.2 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
+    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.8.0 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
   `;
 
   $('#btn-set-back').onclick = () => navigate('home');

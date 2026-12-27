@@ -177,6 +177,9 @@ fun ScanImportScreen(
                     text = "請稍候片刻，系統正在自動辨識是非、選擇、填充與問答題",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (scanState.canStopLocalAi) {
+                    TextButton(onClick = viewModel::stopLocalRecognition) { Text("改用內建離線辨識") }
+                }
             }
         }
         return
@@ -230,24 +233,31 @@ fun ScanImportScreen(
                 Spacer(Modifier.height(6.dp))
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (aiSettings.isAiEnabled) FillAmberBg else TfGreenBg
+                        containerColor = if (aiSettings.isCloudEnabled) FillAmberBg else TfGreenBg
                     ),
                     border = BorderStroke(
                         1.dp,
-                        if (aiSettings.isAiEnabled) FillAmber.copy(alpha = 0.5f) else TfGreen.copy(alpha = 0.4f)
+                        if (aiSettings.isCloudEnabled) FillAmber.copy(alpha = 0.5f) else TfGreen.copy(alpha = 0.4f)
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (aiSettings.isAiEnabled) {
-                            "⚠️ 目前已開啟雲端 AI 辨識：匯入的考卷圖片與文字將傳送至外部 AI 伺服器處理。若為機敏／內部題庫，請先至右上角設定登出並切回「離線內建模式」！"
+                        text = if (aiSettings.isCloudEnabled) {
+                            "⚠️ 雲端 AI 會將考卷圖片和文字送到外部伺服器。機敏題庫請先到設定切換至內建離線或本機 AI 辨識。"
+                        } else if (aiSettings.localModel != null) {
+                            val models by viewModel.localModels.state.collectAsState()
+                            if (models.ready.contains(aiSettings.localModel)) {
+                                "本機 AI · Gemma 4 ${aiSettings.localModel} 逐頁整理考題。只採用原卷答案，不上傳考卷。"
+                            } else {
+                                "${aiSettings.localModel} 尚未下載完成，暫用內建離線辨識。請至 AI 設定繼續下載。"
+                            }
                         } else {
                             "🔒 純本機離線安全模式：考卷照片、文件與題庫 100% 在手機本機處理與儲存，不會上傳任何外部伺服器。"
                         },
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
-                        color = if (aiSettings.isAiEnabled) Color(0xFF92400E) else Color(0xFF065F46),
+                        color = if (aiSettings.isCloudEnabled) Color(0xFF92400E) else Color(0xFF065F46),
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(12.dp)
                     )
@@ -318,7 +328,7 @@ fun ScanImportScreen(
                 }
             }
 
-            if (aiSettings.isAiEnabled) {
+            if (aiSettings.isCloudEnabled) {
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -378,6 +388,9 @@ fun ScanImportScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("檢查辨識結果", style = MaterialTheme.typography.titleLarge)
+                        if (scanState.recognitionNote.isNotBlank()) {
+                            Text(scanState.recognitionNote, fontSize = 13.sp, color = TextSecondary)
+                        }
                         Text(
                             text = "共辨識 ${scanState.drafts.size} 題（點題目即可修改內容或答案）",
                             style = MaterialTheme.typography.bodyMedium

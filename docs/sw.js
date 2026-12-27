@@ -1,4 +1,4 @@
-const CACHE_NAME = 'selfquiz-pwa-v1.7.2';
+const CACHE_NAME = 'selfquiz-pwa-v1.8.0';
 const CORE_ASSETS = [
   './',
   './index.html',

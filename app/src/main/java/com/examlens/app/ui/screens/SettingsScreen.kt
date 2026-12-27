@@ -170,7 +170,14 @@ fun SettingsScreen(
     }
 
     // Properly wait until the Android Window truly has focus (required on Android 10+ for clipboard!)
-    LaunchedEffect(windowInfo.isWindowFocused, waitingForGoogleStudio, currentSettings.apiKey) {
+    LaunchedEffect(windowInfo.isWindowFocused, waitingForGoogleStudio, currentSettings) {
+        if (currentSettings.localModel != null) {
+            waitingForGoogleStudio = false
+            showAiStudioWizard = false
+            detectedClipboardKey = null
+            showAdvancedManual = false
+            return@LaunchedEffect
+        }
         if (windowInfo.isWindowFocused) {
             delay(180)
             val clipText = readClipboardText()
@@ -247,7 +254,7 @@ fun SettingsScreen(
                     color = TextPrimary
                 )
                 Text(
-                    "• 🔒 若您的題庫具機敏性或屬內部管制教材，請務必維持「離線內建模式」（100% 手機本機離線辨識與批改，完全不上傳網路），或僅於下方自訂內網／本機 AI 伺服器。",
+                    "• 🔒 機敏或內部題庫請選「內建離線辨識」或「本機 AI 辨識」。兩者都在手機處理考卷，不會自動切換到雲端。",
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -256,8 +263,10 @@ fun SettingsScreen(
             }
         }
 
+        LocalModelCard(viewModel, currentSettings)
+
         // Current Connection Status Card
-        if (currentSettings.isAiEnabled) {
+        if (currentSettings.isCloudEnabled) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = TfGreenBg),
                 border = BorderStroke(1.dp, TfGreen.copy(alpha = 0.4f)),
@@ -358,7 +367,7 @@ fun SettingsScreen(
                     }
                 }
             }
-        } else {
+        } else if (currentSettings.localModel == null) {
             // Auto-detected clipboard key banner
             val detected = detectedClipboardKey
             if (detected != null) {
@@ -530,7 +539,7 @@ fun SettingsScreen(
         }
 
         // Method 3: Manual paste with built-in step-by-step tutorial & validator!
-        Card(
+        if (currentSettings.localModel == null) Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
             border = BorderStroke(1.dp, BorderLight),
             shape = RoundedCornerShape(16.dp),
@@ -804,7 +813,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "手機刷題不求人 v1.7.2（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
+            text = "手機刷題不求人 v1.8.0（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
             fontSize = 11.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)
