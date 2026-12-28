@@ -116,7 +116,7 @@ class ExamBackupManager(
         val root = JsonObject().apply {
             addProperty("app", "TayaSelfQuiz")
             addProperty("format", "zip_v1")
-            addProperty("version", "1.8.1")
+            addProperty("version", "1.8.2")
             addProperty("includesImages", true)
             addProperty("exportedAt", System.currentTimeMillis())
 

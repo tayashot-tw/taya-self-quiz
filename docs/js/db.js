@@ -1,8 +1,7 @@
 // 100% Local IndexedDB Storage for ExamLens PWA (Zero Backend, Zero Cloud Upload)
 
-import { bankQuestions, legacyOrder, projectCorrection } from './parser.js';
+import { isBank, bankQuestions, legacyOrder, projectCorrection } from './parser.js';
 
-const isBank = type => !type || type === 'SCANNED' || type === 'SAMPLE';
 const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join('');
 const DB_NAME = 'ExamLensLocalDB';
 const DB_VERSION = 2;
@@ -509,7 +508,7 @@ export const LocalDB = {
     return JSON.stringify(
       {
         app: 'TayaSelfQuiz',
-        version: '1.8.1',
+        version: '1.8.2',
         includesImages: true,
         exportedAt: Date.now(),
         exams,

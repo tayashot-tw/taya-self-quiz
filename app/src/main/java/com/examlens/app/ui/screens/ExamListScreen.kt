@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import com.examlens.app.data.model.ExamEntity
 import com.examlens.app.data.model.QuestionType
 import com.examlens.app.data.model.QuestionEntity
 import com.examlens.app.domain.MockExamGenerator
+import com.examlens.app.ui.components.BankPicker
 import com.examlens.app.ui.components.ExamSourceBadge
 import com.examlens.app.ui.components.FriendlyEmptyState
 import com.examlens.app.ui.components.formatTimeShort
@@ -73,6 +75,7 @@ import com.examlens.app.ui.viewmodel.MainViewModel
 import java.io.File
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExamListScreen(
     viewModel: MainViewModel,
@@ -90,7 +93,10 @@ fun ExamListScreen(
     var showMockDialog by remember { mutableStateOf(false) }
     var examToExport by remember { mutableStateOf<ExamEntity?>(null) }
     var examToDelete by remember { mutableStateOf<ExamEntity?>(null) }
-    var selectedTab by remember { mutableStateOf(0) } // 0 = 考卷列表, 1 = 歷史成績
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    val banks = remember(exams) { MockExamGenerator.bankExams(exams) }
+    val practice = remember(exams) { exams.filterNot { it.sourceType.isBank } }
+    val visibleExams = if (selectedTab == 0) banks else practice
 
     val countByExamId = remember(allQuestions) {
         allQuestions.groupingBy { it.examId }.eachCount()
@@ -164,33 +170,39 @@ fun ExamListScreen(
 
         // Sub-tab switcher
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    label = { Text("我的考卷 (${exams.size})") }
-                )
-                FilterChip(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    label = { Text("測驗紀錄 (${attempts.size})") }
-                )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("原始題庫 (${banks.size})", "練習卷 (${practice.size})", "測驗紀錄 (${attempts.size})")
+                    .forEachIndexed { index, label ->
+                        FilterChip(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            label = { Text(label) }
+                        )
+                    }
             }
         }
 
-        if (selectedTab == 0) {
-            if (exams.isEmpty()) {
+        if (selectedTab != 2) {
+            if (visibleExams.isEmpty()) {
                 item {
-                    FriendlyEmptyState(
-                        icon = Icons.Rounded.Quiz,
-                        title = "還沒有考卷喔",
-                        description = "拍照或匯入一份考卷，或是直接建立範例考卷馬上試試看！",
-                        actionLabel = "前往匯入考卷",
-                        onAction = onGoScan
-                    )
+                    if (selectedTab == 0) {
+                        FriendlyEmptyState(
+                            icon = Icons.Rounded.Quiz,
+                            title = "還沒有原始題庫",
+                            description = "請先匯入考卷，或回首頁載入範例考卷。",
+                            actionLabel = "前往匯入考卷",
+                            onAction = onGoScan
+                        )
+                    } else {
+                        FriendlyEmptyState(
+                            icon = Icons.Rounded.Quiz,
+                            title = "還沒有練習卷",
+                            description = "模擬考卷和錯題重組卷會保存在這裡，隨時可以重考。"
+                        )
+                    }
                 }
             } else {
-                items(exams, key = { it.id }) { exam ->
+                items(visibleExams, key = { it.id }) { exam ->
                     val qCount = countByExamId[exam.id] ?: 0
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -313,7 +325,7 @@ fun ExamListScreen(
 
     if (showMockDialog) {
         GenerateMockDialog(
-            exams = exams,
+            banks = banks,
             questions = allQuestions,
             aiEnabled = aiSettings.isCloudEnabled,
             onDismiss = { showMockDialog = false },
@@ -377,7 +389,7 @@ fun ExamListScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GenerateMockDialog(
-    exams: List<ExamEntity>,
+    banks: List<ExamEntity>,
     questions: List<QuestionEntity>,
     aiEnabled: Boolean,
     onDismiss: () -> Unit,
@@ -391,10 +403,11 @@ private fun GenerateMockDialog(
         timeLimitMinutes: Int
     ) -> Unit
 ) {
-    var selectedExamId by remember { mutableStateOf<Long?>(null) }
-    val bank = remember(exams, questions) { MockExamGenerator.bankQuestions(exams, questions) }
-    val source = remember(selectedExamId, questions, bank) {
-        if (selectedExamId == null) bank else questions.filter { it.examId == selectedExamId }
+    var selectedExamId by remember(banks) { mutableStateOf<Long?>(null) }
+    val bank = remember(banks, questions) { MockExamGenerator.bankQuestions(banks, questions) }
+    val counts = remember(bank) { bank.groupingBy { it.examId }.eachCount() }
+    val source = remember(selectedExamId, bank) {
+        if (selectedExamId == null) bank else bank.filter { it.examId == selectedExamId }
     }
     val totalQuestionsCount = source.size
     val availableTypes = source.map { it.type }.toSet()
@@ -424,23 +437,18 @@ private fun GenerateMockDialog(
                 )
 
                 Text("出題來源", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = selectedExamId == null,
-                        onClick = { selectedExamId = null },
-                        label = { Text("全部題庫（${bank.size} 題）") }
-                    )
-                    exams.take(6).forEach { exam ->
-                        FilterChip(
-                            selected = selectedExamId == exam.id,
-                            onClick = { selectedExamId = exam.id },
-                            label = { Text(exam.title.take(10)) }
-                        )
-                    }
-                }
-
-                Text(if (selectedExamId == null) "全部題庫只計入匯入卷與範例卷。"
-                    else "這份考卷共 $totalQuestionsCount 題。", fontSize = 12.sp, color = TextSecondary)
+                BankPicker(
+                    exams = banks,
+                    selectedId = selectedExamId,
+                    allLabel = "全部題庫（${bank.size} 題）",
+                    counts = counts,
+                    onSelect = { selectedExamId = it?.id }
+                )
+                Text(
+                    if (bank.isEmpty()) "請先匯入考卷或載入範例考卷。"
+                    else "只從原始題庫出題。舊模擬卷和錯題卷可到「練習卷」重考。",
+                    fontSize = 12.sp, color = TextSecondary
+                )
                 Text("包含題型", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     QuestionType.entries.forEach { t ->

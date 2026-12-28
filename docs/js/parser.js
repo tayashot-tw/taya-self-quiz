@@ -1,9 +1,15 @@
 // Pure-browser Exam Parser, Auto-Grader, Mock Generator, DOCX Reader, and Question Cropper
 
 // Keep generated snapshots for practice, but exclude them from the bank and its sampling pool.
-export function bankQuestions(exams, questions) {
-  const ids = new Set(exams.filter(e => ['SCANNED', 'SAMPLE'].includes(e.sourceType || 'SCANNED')).map(e => e.id));
-  return questions.filter(q => ids.has(q.examId));
+export const isBank = type => !type || type === 'SCANNED' || type === 'SAMPLE';
+
+export function bankExams(exams) {
+  return exams.filter(e => isBank(e.sourceType));
+}
+
+export function bankQuestions(exams, questions, sourceExamId = null) {
+  const ids = new Set(bankExams(exams).map(e => e.id));
+  return questions.filter(q => ids.has(q.examId) && (sourceExamId === null || q.examId === sourceExamId));
 }
 
 export const QUESTION_TYPES = {

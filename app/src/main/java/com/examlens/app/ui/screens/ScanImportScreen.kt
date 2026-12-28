@@ -70,6 +70,8 @@ import androidx.core.content.FileProvider
 import com.examlens.app.data.model.AnswerSource
 import com.examlens.app.data.model.QuestionDraft
 import com.examlens.app.data.model.QuestionType
+import com.examlens.app.domain.MockExamGenerator
+import com.examlens.app.ui.components.BankPicker
 import com.examlens.app.ui.components.QuestionEditDialog
 import com.examlens.app.ui.components.QuestionTypeBadge
 import com.examlens.app.ui.theme.BorderLight
@@ -95,7 +97,10 @@ fun ScanImportScreen(
     val context = LocalContext.current
     val scanState by viewModel.scanState.collectAsState()
     val aiSettings by viewModel.aiSettings.collectAsState()
-    val existingExams by viewModel.exams.collectAsState()
+    val exams by viewModel.exams.collectAsState()
+    val banks = remember(exams) { MockExamGenerator.bankExams(exams) }
+    // A user can still explicitly add questions from a practice paper's own detail page.
+    val directTarget = exams.firstOrNull { it.id == scanState.targetAppendExamId && !it.sourceType.isBank }
 
     var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
     var showPasteDialog by remember { mutableStateOf(false) }
@@ -415,7 +420,7 @@ fun ScanImportScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (existingExams.isNotEmpty()) {
+                        if (banks.isNotEmpty() || directTarget != null) {
                             Text("儲存方式", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(
@@ -426,23 +431,22 @@ fun ScanImportScreen(
                                 FilterChip(
                                     selected = scanState.targetAppendExamId != null,
                                     onClick = {
-                                        val first = existingExams.first()
-                                        viewModel.setScanAppendTarget(first.id, first.title)
+                                        if (scanState.targetAppendExamId == null) {
+                                            banks.firstOrNull()?.let { viewModel.setScanAppendTarget(it.id, it.title) }
+                                        }
                                     },
-                                    label = { Text("加入現有題庫") }
+                                    label = { Text(if (directTarget == null) "加入現有題庫" else "加入指定練習卷") }
                                 )
                             }
                         }
 
                         if (scanState.targetAppendExamId != null) {
-                            Text("選擇要加進哪一份題庫：", fontSize = 13.sp, color = TextSecondary)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                existingExams.forEach { ex ->
-                                    FilterChip(
-                                        selected = scanState.targetAppendExamId == ex.id,
-                                        onClick = { viewModel.setScanAppendTarget(ex.id, ex.title) },
-                                        label = { Text(ex.title.take(14)) }
-                                    )
+                            if (directTarget != null) {
+                                Text("加入練習卷「${directTarget.title}」，不計入原始題庫。", fontSize = 13.sp, color = TextSecondary)
+                            } else {
+                                Text("選擇要加入的原始題庫", fontSize = 13.sp, color = TextSecondary)
+                                BankPicker(exams = banks, selectedId = scanState.targetAppendExamId) { exam ->
+                                    if (exam != null) viewModel.setScanAppendTarget(exam.id, exam.title)
                                 }
                             }
                         } else {

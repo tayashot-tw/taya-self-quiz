@@ -98,7 +98,7 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
         exams, allQuestions, attempts, wrongRecords
     ) { e, q, a, w ->
         DashboardStats(
-            examCount = e.size,
+            examCount = e.count { it.sourceType.isBank },
             totalQuestionCount = MockExamGenerator.bankQuestions(e, q).size,
             attemptCount = a.size,
             unmasteredWrongCount = w.count { !it.mastered }
@@ -775,11 +775,8 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
         viewModelScope.launch {
             _isBusyGlobal.value = true
             try {
-                val pool = if (sourceExamId != null) {
-                    repo.getQuestionsForExam(sourceExamId)
-                } else {
-                    MockExamGenerator.bankQuestions(repo.getAllExams(), repo.getAllQuestions())
-                }
+                val questions = sourceExamId?.let { repo.getQuestionsForExam(it) } ?: repo.getAllQuestions()
+                val pool = MockExamGenerator.bankQuestions(repo.getAllExams(), questions, sourceExamId)
                 if (pool.isEmpty()) {
                     showMessage("題庫目前是空的，請先匯入考卷或載入範例考卷！")
                     return@launch

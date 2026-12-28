@@ -13,9 +13,16 @@ import kotlin.random.Random
 object MockExamGenerator {
 
     // Derived papers keep their snapshots for replay, but never feed the whole bank again.
-    fun bankQuestions(exams: List<ExamEntity>, questions: List<QuestionEntity>): List<QuestionEntity> {
-        val bankIds = exams.filter { it.sourceType.isBank }
-            .mapTo(hashSetOf()) { it.id }
+    fun bankExams(exams: List<ExamEntity>): List<ExamEntity> = exams.filter { it.sourceType.isBank }
+
+    fun bankQuestions(
+        exams: List<ExamEntity>, questions: List<QuestionEntity>, sourceExamId: Long? = null
+    ): List<QuestionEntity> {
+        val bankIds = bankExams(exams).mapTo(hashSetOf()) { it.id }
+        if (sourceExamId != null) {
+            if (sourceExamId !in bankIds) return emptyList()
+            return questions.filter { it.examId == sourceExamId }
+        }
         return questions.filter { it.examId in bankIds }
     }
 

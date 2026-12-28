@@ -813,7 +813,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "手機刷題不求人 v1.8.1（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
+            text = "手機刷題不求人 v1.8.2（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
             fontSize = 11.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -968,7 +968,8 @@ internal fun SelectiveBackupExportDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val exams by viewModel.exams.collectAsState()
+    val allExams by viewModel.exams.collectAsState()
+    val exams = remember(allExams) { allExams.sortedByDescending { it.sourceType.isBank } }
     val allQuestions by viewModel.allQuestions.collectAsState()
     val wrongRecords by viewModel.wrongRecords.collectAsState()
     val isBusyGlobal by viewModel.isBusyGlobal.collectAsState()
@@ -1042,7 +1043,7 @@ internal fun SelectiveBackupExportDialog(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(exam.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
                                 Text(
-                                    text = "${exam.subject} · 共 $qCount 題" + if (imgCount > 0) " · 含 $imgCount 張原圖" else " · 純文字",
+                                    text = "${exam.sourceType.label} · ${exam.subject} · 共 $qCount 題" + if (imgCount > 0) " · 含 $imgCount 張原圖" else " · 純文字",
                                     fontSize = 12.sp,
                                     color = TextSecondary
                                 )

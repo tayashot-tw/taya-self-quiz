@@ -1,6 +1,6 @@
 # 手機刷題不求人（TayaSelfQuiz）｜AI 維護交接
 
-更新日期 2026-12-28 · 對應 v1.8.1 · Android `versionCode 18`
+更新日期 2026-12-28 · 對應 v1.8.2 · Android `versionCode 19`
 
 [專案首頁](https://github.com/tayashot-tw/taya-self-quiz) · [最新交接文件](https://github.com/tayashot-tw/taya-self-quiz/blob/main/HANDOFF.md) · [網頁版](https://tayashot-tw.github.io/taya-self-quiz/) · [最新公開安裝檔](https://github.com/tayashot-tw/taya-self-quiz/releases/latest)
 
@@ -20,7 +20,7 @@
 
 ## 接手先確認
 
-這份文件記錄 v1.8.1。Release 附件是當時的快照，`main` 可能已有新改動。以目前程式碼、版本標籤和實際測試為準。若只能讀到附件，請說明尚未核對遠端狀態。
+這份文件記錄 v1.8.2。Release 附件是當時的快照，`main` 可能已有新改動。以目前程式碼、版本標籤和實際測試為準。若只能讀到附件，請說明尚未核對遠端狀態。
 
 在已有的專案根目錄執行下列指令。若尚無原始碼，可先執行 `git clone https://github.com/tayashot-tw/taya-self-quiz.git`，再進入 `taya-self-quiz` 目錄。
 
@@ -52,7 +52,7 @@ Android 與 PWA 都能匯入考卷、編輯題目、練習、批改、核對原�
 4. 照片與 PDF 先做 OCR，模型再依原文整理版面。LiteRT-LM 優先嘗試 GPU，單段頁可附圖。長頁分段，CPU 重試只用文字。模型不可用、結果無法核對或使用者停止時，保留內建離線結果。沒有自動轉送雲端的路徑。
 5. 目前支援 64 位元程序的 `arm64-v8a` 和 `x86_64`。未接入 Qualcomm NPU。設定頁「測試」使用內建文字題，通過僅表示該次文字推論和選項核對成功。
 
-### 題庫計數規則
+### 題庫選擇與計數規則
 
 首頁「題庫題數」和模擬考「全部題庫」的抽題範圍必須一致。兩端使用 `bankQuestions`，依所屬考卷的 `sourceType` 篩選。
 
@@ -61,7 +61,9 @@ Android 與 PWA 都能匯入考卷、編輯題目、練習、批改、核對原�
 | `SCANNED` 匯入卷、`SAMPLE` 範例卷 | 是 |
 | `MOCK` 模擬卷及 AI 生成卷、`WRONG_REVIEW` 錯題重組卷 | 否 |
 
-保留衍生卷的題目副本，讓使用者可以指定單卷、重考、檢視歷史與備份。不要刪除副本或對所有資料套用全域過濾。兩份原卷各自匯入相同文字時仍各計一次。
+v1.8.2 起，兩端的「出題來源」和一般匯入時的「加入現有題庫」透過 `bankExams` 列出所有原卷，沒有六份上限。不要截斷名稱或只取最近幾份。指定單卷要以 ID 檢查來源。兩份原卷各自匯入相同文字時仍各計一次。
+
+「原始題庫」、「練習卷」與「測驗紀錄」各有分頁。練習卷可直接管理、加題及重考，保留所有副本及歷史成績。備份優先列出原卷，同時保留勾選練習卷的功能。不要對全域考卷資料套用原卷篩選。
 
 ### 從衍生卷更正原題
 
@@ -88,13 +90,13 @@ Android 程式路徑以下均相對於 [app/src/main/java/com/examlens/app/](htt
 | 本機模型與模式切換 | `data/model/LocalModel.kt`、`data/prefs/AppPreferences.kt`、`domain/ModelStore.kt`、`ui/viewmodel/LocalModelController.kt`、`ui/screens/LocalModelCard.kt` |
 | 圖文辨識與核對 | `domain/DocumentTextExtractor.kt`、`OcrEngine.kt`、`LocalExamRecognizer.kt`、`LocalExamLayout.kt`、`ExamParser.kt`、`QuestionCropper.kt`（均在 `domain/`） |
 | 雲端服務與登入 | `domain/AiExamService.kt`、`domain/OAuthKeyImporter.kt`、`ui/screens/SettingsScreen.kt` |
-| 題庫統計與抽題 | `domain/MockExamGenerator.kt`、`ui/viewmodel/MainViewModel.kt`、`ui/screens/ExamListScreen.kt`、`docs/js/parser.js`、`docs/js/app.js` |
+| 題庫統計與抽題 | `domain/MockExamGenerator.kt`、`ui/viewmodel/MainViewModel.kt`、`ui/components/BankPicker.kt`、`ui/screens/ExamListScreen.kt`、`ui/screens/ScanImportScreen.kt`、`docs/js/parser.js`、`docs/js/app.js` |
 | 批改、錯題、原卷及備份 | `domain/AutoGrader.kt`、`data/repository/ExamRepository.kt`、`ui/screens/ResultScreen.kt`、`domain/ExamBackupManager.kt`、`domain/ExamPdfExporter.kt` |
 | 網頁版 | `docs/index.html`、`docs/css/styles.css`、`docs/js/{app,parser,ai,db}.js`、`docs/sw.js` |
 
 ## 建置與測試
 
-v1.8.1 使用 JDK 17、Android SDK 34、Build Tools 34.0.0、Gradle Wrapper 8.7、Android Gradle Plugin 8.4.2、Kotlin 與 Compose 編譯器 2.2.21、KSP 2.2.21-2.0.4、Room 2.7.2、LiteRT-LM 0.16.1。實際版本見根目錄及 `app/` 的 `build.gradle.kts`。
+v1.8.2 使用 JDK 17、Android SDK 34、Build Tools 34.0.0、Gradle Wrapper 8.7、Android Gradle Plugin 8.4.2、Kotlin 與 Compose 編譯器 2.2.21、KSP 2.2.21-2.0.4、Room 2.7.2、LiteRT-LM 0.16.1。實際版本見根目錄及 `app/` 的 `build.gradle.kts`。
 
 Windows 請設定 `JAVA_HOME` 與 `ANDROID_HOME`，或透過本機 `local.properties` 指定 SDK。首次建置需下載依賴。若 Kotlin 編譯或測試找不到含中文的路徑，可改在純英文路徑的工作副本重試。
 
@@ -113,7 +115,8 @@ macOS 或 Linux 使用 `./gradlew testDebugUnitTest assembleDebug`。依賴已�
 
 ### 已驗證與待驗證
 
-- **已驗證**　v1.8.1 通過 32 項 Android 單元測試及 7 項 Node.js 測試。用 SQLite 執行升級 SQL，核對 Room 產生的新版資料表、索引和外鍵。Chrome 在隔離環境測試舊資料升級、錯題重組、重複題、備份還原及刪除原卷。從成績單更正後重載頁面，確認模擬卷 B 對應原卷 A、題幹與選項一併更新、本次分數重算。尚未在實體手機執行升級和更正流程。
+- **已驗證**　v1.8.2 通過 33 項 Android 單元測試及 8 項 Node.js 測試。以 12 份原卷和 40 份較新的練習卷在隔離 Chrome 測試出題、重考、重新載入、貼文字加題、備份清單與僅剩練習卷的狀況。從最舊原卷出題後仍可選擇全部 12 份。已比對 APK 套件名稱及簽章，尚未在實體手機驗證選單操作。
+- **上版驗證**　v1.8.1 通過 32 項 Android 單元測試及 7 項 Node.js 測試。用 SQLite 執行升級 SQL，核對 Room 產生的新版資料表、索引和外鍵。Chrome 在隔離環境測試舊資料升級、錯題重組、重複題、備份還原及刪除原卷。從成績單更正後重載頁面，確認模擬卷 B 對應原卷 A、題幹與選項一併更新、本次分數重算。尚未在實體手機執行升級和更正流程。
 - **尚待實機驗證**　ROG Phone 9（16 GB RAM）上兩款模型的完整下載、載入、圖像推論、連續處理多頁 PDF 的速度、發熱和穩定性。已檢查遠端檔案資訊與小範圍下載，尚未完成手機端整套流程。
 - **建議驗收**　分別下載 E2B、E4B，途中暫停再續傳。完成後切飛航模式，先按「測試」，再匯入自製的繁中單頁、跨頁解答與多頁 PDF。核對題號、選項、答案來源及所顯示的 GPU／CPU 或離線結果。最後移除模型，確認原題庫與原圖仍能開啟。
 - **修改備份時**　用自製資料各做一次 Android → 網頁 → Android 及反向還原，逐題核對原圖、裁切圖、答案與題數。不要拿唯一一份正式題庫做測試。
@@ -121,9 +124,9 @@ macOS 或 Linux 使用 `./gradlew testDebugUnitTest assembleDebug`。依賴已�
 ## 發佈注意事項
 
 - 正式 Android `applicationId` 是 `com.tayashot.selfquiz`，原始碼 `namespace` 沿用 `com.examlens.app`。舊套件搬家用 APK 僅供本機使用，禁止上傳。
-- v1.8.1 沿用先前開發機的 debug 簽章。其他電腦產出的 APK 可能無法覆蓋安裝。先以 `apksigner verify --print-certs` 比對新舊憑證，若不同請先處理簽章與備份，避免解除安裝造成資料遺失。不要公開簽章金鑰。
+- v1.8.2 沿用先前開發機的 debug 簽章。其他電腦產出的 APK 可能無法覆蓋安裝。先以 `apksigner verify --print-certs` 比對新舊憑證，若不同請先處理簽章與備份，避免解除安裝造成資料遺失。不要公開簽章金鑰。
 - 編譯輸出在 `app/build/outputs/apk/debug/app-debug.apk`。確認使用者要求發佈後，再更新版本、核對測試、提交指定檔案、推送並建立 GitHub Release。APK 只放 Release，勿將 APK、模型、`local.properties` 或金鑰加入 Git。
 - GitHub Pages 使用 `main` 的 `/docs`。修改網頁時要遞增 `docs/sw.js` 的 `CACHE_NAME`，確認部署後的程式與快取版本。CI 範本保留在 `docs/github-actions-build-apk.yml`。
 - 發版後更新 README、這份交接文件與測試紀錄。若只新增交接文件，可把檔案附到現有 Release，保留原標籤與 APK。
 
-v1.8.1 的 `SelfQuiz-v1.8.1.apk` SHA-256 為 `ac5d33676fe3322ea3e59ad05b43e2da4550a73790582820fefeed37848c54d7`。
+v1.8.2 的 `SelfQuiz-v1.8.2.apk` SHA-256 為 `f9caae4764ba7051d082c8228c82dc20a39d1a98e0cc49bb681ac4ba79a3e165`。

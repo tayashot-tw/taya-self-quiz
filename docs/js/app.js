@@ -1,6 +1,8 @@
 import { LocalDB } from './db.js';
 import {
   QUESTION_TYPES,
+  isBank,
+  bankExams,
   bankQuestions,
   parseExamText,
   parsePages,
@@ -398,7 +400,7 @@ function renderHome(el) {
       </div>
     </div>
 
-    ${state.exams.length === 0 ? `
+    ${!bankExams(state.exams).length ? `
       <div class="card safe">
         <div style="font-weight:800;font-size:16px;">🎓 第一次使用？先試試範例考卷！</div>
         <div class="muted">一鍵載入包含是非、單選、多選、填充、問答五大題型的範例考卷，馬上體驗自動批改與錯題組卷。</div>
@@ -544,7 +546,7 @@ function renderScan(el) {
       <div class="card">
         <div style="font-weight:700;font-size:15px;">小撇步</div>
         <div class="muted">1. 若題目頁與解答頁分開在不同張圖，用「選取多張圖片」一次全選，系統會自動依題號配對答案！</div>
-        <div class="muted">2. 機敏題庫最推薦直接匯入 Word (`.docx`)／TXT 或於本機安全模式貼文字，零外洩且毫秒完成。</div>
+        <div class="muted">2. 處理機敏題庫時，建議在本機安全模式下匯入 Word（.docx）、TXT 或貼上文字。</div>
       </div>
     `;
 
@@ -565,6 +567,8 @@ function renderScan(el) {
   }
 
   // Review & Edit parsed questions
+  const banks = bankExams(state.exams);
+  const directTarget = state.exams.find(ex => ex.id === s.targetAppendExamId && !isBank(ex.sourceType));
   el.innerHTML = `
     <div class="row-between">
       <div>
@@ -575,21 +579,21 @@ function renderScan(el) {
     </div>
 
     <div class="card">
-      ${state.exams.length > 0 ? `
+      ${banks.length || directTarget ? `
         <div class="field-label">儲存方式</div>
         <div class="row-wrap">
           <button class="chip ${!s.targetAppendExamId ? 'active' : ''}" id="mode-new">建立新考卷</button>
-          <button class="chip ${s.targetAppendExamId ? 'active' : ''}" id="mode-append">加入現有題庫</button>
+          <button class="chip ${s.targetAppendExamId ? 'active' : ''}" id="mode-append">${directTarget ? '加入指定練習卷' : '加入現有題庫'}</button>
         </div>
       ` : ''}
 
-      ${s.targetAppendExamId ? `
-        <div class="muted small">選擇要加進哪一份題庫：</div>
-        <div class="row-wrap">
-          ${state.exams.map((ex) => `
-            <button class="chip ${s.targetAppendExamId === ex.id ? 'active' : ''} pick-append" data-id="${ex.id}" data-title="${esc(ex.title)}">${esc(ex.title.slice(0, 14))}</button>
-          `).join('')}
-        </div>
+      ${directTarget ? `
+        <div class="muted small">加入練習卷「${esc(directTarget.title)}」，不計入原始題庫。</div>
+      ` : s.targetAppendExamId ? `
+        <label for="append-source" class="field-label">選擇要加入的原始題庫</label>
+        <select id="append-source">
+          ${banks.map(ex => `<option value="${ex.id}" ${s.targetAppendExamId === ex.id ? 'selected' : ''}>${esc(ex.title)} · ${esc(ex.subject)} · ${fmtTime(ex.createdAt)}</option>`).join('')}
+        </select>
       ` : `
         <div>
           <label class="field-label">考卷名稱</label>
@@ -648,19 +652,17 @@ function renderScan(el) {
     state.scan.targetAppendExamTitle = '';
     render();
   });
+  function setAppendSource(exam) {
+    if (!exam) return;
+    state.scan.targetAppendExamId = exam.id;
+    state.scan.targetAppendExamTitle = exam.title;
+    render();
+  }
   $('#mode-append')?.addEventListener('click', () => {
-    if (state.exams.length) {
-      state.scan.targetAppendExamId = state.exams[0].id;
-      state.scan.targetAppendExamTitle = state.exams[0].title;
-      render();
-    }
+    if (!s.targetAppendExamId) setAppendSource(banks[0]);
   });
-  el.querySelectorAll('.pick-append').forEach((b) => {
-    b.onclick = () => {
-      state.scan.targetAppendExamId = Number(b.dataset.id);
-      state.scan.targetAppendExamTitle = b.dataset.title;
-      render();
-    };
+  $('#append-source')?.addEventListener('change', e => {
+    setAppendSource(banks.find(ex => ex.id === Number(e.target.value)));
   });
   $('#inp-scan-title')?.addEventListener('input', (e) => { state.scan.title = e.target.value; });
   $('#inp-scan-subject')?.addEventListener('input', (e) => { state.scan.subject = e.target.value; });
@@ -718,6 +720,7 @@ function renderScan(el) {
       state.scan = { ...state.scan, drafts: [], rawText: '', title: '', sourceImages: [] };
       await refreshData();
       showToast(`考卷已儲存成功（共 ${cnt} 題）！`);
+      state.examListTab = 'exams';
       navigate('exams');
     }
   };
@@ -768,6 +771,9 @@ function openBatchAnswerModal() {
 
 // ---- 3. EXAM LIST ----
 function renderExams(el) {
+  const banks = bankExams(state.exams);
+  const practice = state.exams.filter(ex => !isBank(ex.sourceType));
+  const visibleExams = state.examListTab === 'practice' ? practice : banks;
   const countMap = new Map();
   for (const q of state.questions) countMap.set(q.examId, (countMap.get(q.examId) || 0) + 1);
 
@@ -784,20 +790,26 @@ function renderExams(el) {
       </div>
     </div>
 
-    <div class="row">
-      <button class="chip ${state.examListTab === 'exams' ? 'active' : ''}" id="tab-exams">我的考卷 (${state.exams.length})</button>
+    <div class="row-wrap">
+      <button class="chip ${state.examListTab === 'exams' ? 'active' : ''}" id="tab-exams">原始題庫 (${banks.length})</button>
+      <button class="chip ${state.examListTab === 'practice' ? 'active' : ''}" id="tab-practice">練習卷 (${practice.length})</button>
       <button class="chip ${state.examListTab === 'history' ? 'active' : ''}" id="tab-history">測驗紀錄 (${state.attempts.length})</button>
     </div>
 
-    ${state.examListTab === 'exams' ? (
-      state.exams.length === 0 ? `
+    ${state.examListTab !== 'history' ? (
+      !visibleExams.length && state.examListTab === 'practice' ? `
+        <div class="card" style="text-align:center;padding:28px;">
+          <strong>還沒有練習卷</strong>
+          <div class="muted">模擬考卷和錯題重組卷會保存在這裡，隨時可以重考。</div>
+        </div>
+      ` : !visibleExams.length ? `
         <div class="card" style="text-align:center;padding:28px;">
           <div style="font-size:36px;">📝</div>
-          <strong>還沒有考卷喔</strong>
+          <strong>還沒有原始題庫</strong>
           <div class="muted">前往匯入考卷，或回首頁載入範例考卷馬上試試看！</div>
           <button class="btn" id="btn-go-scan-empty" style="margin:8px auto 0;">前往匯入考卷</button>
         </div>
-      ` : state.exams.map((ex) => `
+      ` : visibleExams.map((ex) => `
         <div class="card clickable exam-card" data-id="${ex.id}">
           <div class="row-between">
             <div class="row">
@@ -839,6 +851,7 @@ function renderExams(el) {
 
   $('#btn-gen-mock').onclick = () => openGenerateMockModal();
   $('#tab-exams').onclick = () => { state.examListTab = 'exams'; render(); };
+  $('#tab-practice').onclick = () => { state.examListTab = 'practice'; render(); };
   $('#tab-history').onclick = () => { state.examListTab = 'history'; render(); };
   $('#btn-go-scan-empty')?.addEventListener('click', () => navigate('scan'));
 
@@ -880,8 +893,11 @@ function renderExams(el) {
 }
 
 function openGenerateMockModal() {
-  if (!state.questions.length) return showToast('題庫是空的，請先匯入考卷或載入範例考卷！');
-  const bank = bankQuestions(state.exams, state.questions);
+  const banks = bankExams(state.exams);
+  const bank = bankQuestions(banks, state.questions);
+  if (!bank.length) return showToast('原始題庫是空的，請先匯入考卷或載入範例考卷！');
+  const counts = new Map();
+  for (const q of bank) counts.set(q.examId, (counts.get(q.examId) || 0) + 1);
   const existingTypes = new Set(bank.map((q) => q.type));
   const aiOn = isAiActive(state.aiSettings);
   let selectedSource = 'ALL';
@@ -895,11 +911,12 @@ function openGenerateMockModal() {
       <input type="text" id="mock-title" value="模擬考卷" />
     </div>
     <div>
-      <label class="field-label">出題來源</label>
+      <label class="field-label" for="mock-source">出題來源</label>
       <select id="mock-source">
         <option value="ALL">全部題庫（共 ${bank.length} 題，不含模擬卷與錯題卷）</option>
-        ${state.exams.map((e) => `<option value="${e.id}">${esc(e.title)}</option>`).join('')}
+        ${banks.map(e => `<option value="${e.id}">${esc(e.title)} · ${counts.get(e.id) || 0} 題 · ${esc(e.subject)} · ${fmtTime(e.createdAt)}</option>`).join('')}
       </select>
+      <div class="muted small" id="mock-source-info"></div>
     </div>
     <div>
       <label class="field-label">包含題型</label>
@@ -934,7 +951,11 @@ function openGenerateMockModal() {
     $('#m-cancel', box).onclick = closeModal;
     function updateSource() {
       selectedSource = $('#mock-source', box).value;
-      const source = selectedSource === 'ALL' ? bank : state.questions.filter(q => q.examId === Number(selectedSource));
+      const source = selectedSource === 'ALL' ? bank : bank.filter(q => q.examId === Number(selectedSource));
+      const selected = banks.find(ex => ex.id === Number(selectedSource));
+      $('#mock-source-info', box).textContent = selected
+        ? `${selected.title} · 共 ${source.length} 題`
+        : '舊模擬卷和錯題卷可到「練習卷」重考。';
       selectedTypes = new Set(source.map(q => q.type));
       box.querySelectorAll('#mock-types .chip').forEach(c => c.classList.toggle('active', selectedTypes.has(c.dataset.t)));
       const slider = $('#mock-cnt', box);
@@ -962,9 +983,9 @@ function openGenerateMockModal() {
       const useAi = $('#mock-ai', box).checked && aiOn;
       closeModal();
 
-      const pool = selectedSource === 'ALL'
-        ? bank
-        : await LocalDB.getQuestionsForExam(Number(selectedSource));
+      const sourceId = selectedSource === 'ALL' ? null : Number(selectedSource);
+      const pool = bankQuestions(state.exams, state.questions, sourceId);
+      if (!pool.length) return showToast('找不到可用的原始題庫，請重新選擇。');
 
       let drafts;
       if (useAi) {
@@ -1769,7 +1790,7 @@ function renderSettings(el) {
       </div>
     </div>
 
-    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.8.1 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
+    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.8.2 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
   `;
 
   $('#btn-set-back').onclick = () => navigate('home');
@@ -1980,7 +2001,8 @@ function openSelectiveBackupModal() {
   if (!state.exams.length && !state.wrongRecords.length) {
     return showToast('目前題庫是空的，沒有可備份的資料喔！');
   }
-  const selected = new Set(state.exams.map((e) => e.id));
+  const ordered = [...bankExams(state.exams), ...state.exams.filter(ex => !isBank(ex.sourceType))];
+  const selected = new Set(ordered.map((e) => e.id));
   let includeWrongs = state.wrongRecords.length > 0;
   const countMap = new Map();
   const imgMap = new Map();
@@ -2004,7 +2026,7 @@ function openSelectiveBackupModal() {
         <button class="btn outline sm" id="sb-none">全不選</button>
       </div>
       <div style="max-height:42vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
-        ${state.exams.map((ex) => {
+        ${ordered.map((ex) => {
           const checked = selected.has(ex.id);
           const qCnt = countMap.get(ex.id) || 0;
           const iCnt = imgMap.get(ex.id)?.size || 0;
@@ -2013,7 +2035,7 @@ function openSelectiveBackupModal() {
               <input type="checkbox" class="sb-chk" data-id="${ex.id}" ${checked ? 'checked' : ''} style="width:18px;height:18px;" />
               <div style="flex:1;">
                 <div style="font-weight:700;font-size:14px;">${esc(ex.title)}</div>
-                <div class="muted small">${esc(ex.subject)} · 共 ${qCnt} 題${iCnt > 0 ? ` · 含 ${iCnt} 張原圖` : ' · 純文字'}</div>
+                <div class="muted small">${isBank(ex.sourceType) ? '原始題庫' : '練習卷'} · ${esc(ex.subject)} · 共 ${qCnt} 題${iCnt > 0 ? ` · 含 ${iCnt} 張原圖` : ' · 純文字'}</div>
               </div>
             </label>
           `;

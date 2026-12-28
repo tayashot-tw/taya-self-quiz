@@ -104,6 +104,29 @@ class LocalRecognitionTest {
         assertEquals(document, chunks.joinToString(""))
     }
 
+    @Test fun olderSourcesRemainSelectableAfterManyNewPracticePapers() {
+        val originals = (1L..12L).map { id ->
+            ExamEntity(id = id, title = "同名題庫", sourceType =
+                if (id == 1L) ExamSourceType.SAMPLE else ExamSourceType.SCANNED)
+        }
+        val practice = (13L..52L).map { id ->
+            ExamEntity(id = id, title = "同名題庫", sourceType =
+                if (id % 2 == 0L) ExamSourceType.MOCK else ExamSourceType.WRONG_REVIEW)
+        }
+        val exams = (originals + practice).reversed()
+        val questions = exams.map {
+            QuestionEntity(id = it.id, examId = it.id, type = QuestionType.TRUE_FALSE, prompt = "題目 ${it.id}")
+        }
+        assertEquals(originals.reversed(), MockExamGenerator.bankExams(exams))
+        assertEquals(12, MockExamGenerator.bankQuestions(exams, questions).size)
+        assertEquals(listOf(questions.last()), MockExamGenerator.bankQuestions(exams, questions, 1L))
+        assertTrue(MockExamGenerator.bankQuestions(exams, questions, 13L).isEmpty())
+        assertTrue(MockExamGenerator.bankQuestions(exams, questions, 52L).isEmpty())
+        assertTrue(MockExamGenerator.bankQuestions(exams, questions, 99L).isEmpty())
+        assertTrue(MockExamGenerator.bankExams(practice).isEmpty())
+        assertEquals(52, exams.size)
+    }
+
     @Test fun repeatedMockAndWrongPapersDoNotIncreaseOrBiasBank() {
         val exams = mutableListOf(
             ExamEntity(id = 1, title = "原卷"),
