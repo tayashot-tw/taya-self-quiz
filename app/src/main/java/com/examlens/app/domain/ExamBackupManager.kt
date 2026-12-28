@@ -116,7 +116,7 @@ class ExamBackupManager(
         val root = JsonObject().apply {
             addProperty("app", "TayaSelfQuiz")
             addProperty("format", "zip_v1")
-            addProperty("version", "1.7.1")
+            addProperty("version", "1.8.1")
             addProperty("includesImages", true)
             addProperty("exportedAt", System.currentTimeMillis())
 
@@ -139,6 +139,8 @@ class ExamBackupManager(
                 qArr.add(JsonObject().apply {
                     addProperty("examId", q.examId)
                     addProperty("orderIndex", q.orderIndex)
+                    q.originKey?.let { addProperty("originKey", it) }
+                    q.optionOrder?.let { addProperty("optionOrder", it) }
                     addProperty("type", q.type.name)
                     addProperty("prompt", q.prompt)
                     add("options", gson.toJsonTree(repository.decodeList(q.optionsJson)))
@@ -337,6 +339,8 @@ class ExamBackupManager(
             return resolved
         }
 
+        // Scope links to this restore only. A partial backup must never target an existing bank.
+        val restoredKeys = mutableMapOf<String, String>()
         val questionsByExam = mutableMapOf<Long, MutableList<Pair<Int, QuestionDraft>>>()
         for (el in qArr) {
             if (!el.isJsonObject) continue
@@ -358,6 +362,10 @@ class ExamBackupManager(
 
             questionsByExam.getOrPut(examId) { mutableListOf() }.add(
                 orderIndex to QuestionDraft(
+                    originKey = obj.get("originKey")?.takeUnless { it.isJsonNull }?.asString?.let { key ->
+                        if (key.isBlank()) "" else restoredKeys.getOrPut(key) { java.util.UUID.randomUUID().toString() }
+                    },
+                    optionOrder = obj.get("optionOrder")?.takeUnless { it.isJsonNull }?.asString,
                     type = type,
                     prompt = prompt,
                     options = opts,

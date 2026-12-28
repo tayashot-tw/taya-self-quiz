@@ -34,7 +34,9 @@ enum class ExamSourceType(val label: String) {
     SCANNED("匯入考卷"),
     MOCK("模擬考卷"),
     WRONG_REVIEW("錯題新卷"),
-    SAMPLE("範例考卷")
+    SAMPLE("範例考卷");
+
+    val isBank get() = this == SCANNED || this == SAMPLE
 }
 
 enum class AiProvider(val label: String, val defaultModel: String, val defaultBaseUrl: String) {
@@ -77,7 +79,10 @@ data class QuestionEntity(
     val keywordsJson: String = "[]",
     val explanation: String = "",
     val sourceImagePathsJson: String = "[]",
-    val sourceRawText: String = ""
+    val sourceRawText: String = "",
+    // null = pre-1.8.1 copy, empty = independent, otherwise a shared, import-scoped key.
+    val originKey: String? = null,
+    val optionOrder: String? = null
 )
 
 @Entity(tableName = "attempts")
@@ -123,6 +128,8 @@ data class AttemptAnswerEntity(
     val isCorrect: Boolean,
     val feedback: String = "",
     val answeredAt: Long = System.currentTimeMillis(),
+    val originKey: String? = null,
+    val optionOrder: String? = null,
     val sourceImagePathsJson: String = "[]",
     val sourceRawText: String = ""
 )
@@ -171,7 +178,9 @@ data class QuestionDraft(
     val sourceRawText: String = "",
     val sourcePageIndex: Int = -1,
     val sourceBbox: List<Int> = emptyList(), // [ymin, xmin, ymax, xmax] in 0..1000
-    val originalNumber: Int? = null
+    val originalNumber: Int? = null,
+    val originKey: String? = "",
+    val optionOrder: String? = null
 )
 
 data class ExamWithCount(

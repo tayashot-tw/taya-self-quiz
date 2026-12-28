@@ -741,8 +741,9 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
 
     fun updateQuestionInManagingExam(existing: QuestionEntity, draft: QuestionDraft) {
         viewModelScope.launch {
-            repo.updateQuestion(existing, draft)
-            showMessage("題目已更新！")
+            runCatching { repo.updateQuestion(existing, draft) }
+                .onSuccess { showMessage(it.message) }
+                .onFailure { showMessage("未能儲存，請重新開啟題目後再試。") }
         }
     }
 
@@ -978,14 +979,14 @@ class MainViewModel(private val app: ExamLensApp) : ViewModel() {
                 rawUserAnswer = answer.userAnswer,
                 keywords = correctedDraft.keywords
             )
-            val (updatedAttempt, updatedAnswers) = repo.correctQuestionFromAttemptAnswer(
-                attempt = attempt,
-                answer = answer,
-                draft = correctedDraft,
-                reGraded = reGraded
-            )
-            _attemptDetail.value = AttemptDetailState(updatedAttempt, updatedAnswers)
-            showMessage("✅ 已更正題庫並重新計算本題成績（目前總分 ${updatedAttempt.percentage} 分）")
+            runCatching {
+                repo.correctQuestionFromAttemptAnswer(attempt, answer, correctedDraft, reGraded)
+            }.onSuccess { (updatedAttempt, updatedAnswers, message) ->
+                _attemptDetail.value = AttemptDetailState(updatedAttempt, updatedAnswers)
+                showMessage("$message（目前總分 ${updatedAttempt.percentage} 分）")
+            }.onFailure {
+                showMessage("更正未儲存，請重新開啟成績單後再試。")
+            }
         }
     }
 

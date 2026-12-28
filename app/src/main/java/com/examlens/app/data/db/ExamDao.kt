@@ -36,6 +36,10 @@ interface ExamDao {
     @Delete
     suspend fun deleteExam(exam: ExamEntity)
 
+    @Query("SELECT q.* FROM questions q JOIN exams e ON q.examId = e.id " +
+        "WHERE e.sourceType IN ('SCANNED','SAMPLE') AND q.originKey = :key LIMIT 2")
+    suspend fun findOriginals(key: String): List<QuestionEntity>
+
     @Query("SELECT * FROM questions WHERE id = :questionId")
     suspend fun getQuestionById(questionId: Long): QuestionEntity?
 

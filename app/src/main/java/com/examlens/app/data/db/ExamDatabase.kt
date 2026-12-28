@@ -40,7 +40,7 @@ class ExamConverters {
         AttemptAnswerEntity::class,
         WrongRecordEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(ExamConverters::class)
@@ -62,6 +62,17 @@ abstract class ExamDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE questions ADD COLUMN originKey TEXT")
+                db.execSQL("ALTER TABLE questions ADD COLUMN optionOrder TEXT")
+                db.execSQL("ALTER TABLE attempt_answers ADD COLUMN originKey TEXT")
+                db.execSQL("ALTER TABLE attempt_answers ADD COLUMN optionOrder TEXT")
+                db.execSQL("UPDATE questions SET originKey = lower(hex(randomblob(16))) " +
+                    "WHERE examId IN (SELECT id FROM exams WHERE sourceType IN ('SCANNED','SAMPLE'))")
+            }
+        }
+
         fun getInstance(context: Context): ExamDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -69,7 +80,7 @@ abstract class ExamDatabase : RoomDatabase() {
                     ExamDatabase::class.java,
                     "examlens.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

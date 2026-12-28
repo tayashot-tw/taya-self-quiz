@@ -136,7 +136,7 @@ async function refreshWrongCandidateCount() {
   const cands = await LocalDB.getRecentWrongCandidates(
     state.wrong.recentCount,
     state.wrong.types,
-    state.wrong.excludeMastered
+    state.wrong.excludeMastered, state
   );
   state.wrong.candidateCount = cands.length;
 }
@@ -1137,9 +1137,9 @@ function renderExamDetail(el) {
       const q = allQs.find((x) => x.id === Number(card.dataset.id));
       if (!q) return;
       openQuestionEditModal(q, async (updated) => {
-        await LocalDB.updateQuestion({ ...q, ...updated });
+        const message = await LocalDB.updateQuestion({ ...q, ...updated });
         await refreshData();
-        showToast('題目已更新！');
+        showToast(message);
         render();
       });
     };
@@ -1464,7 +1464,7 @@ function renderResult(el) {
       const reGraded = gradeQuestionLocally({ ...updated, id: ans.questionId }, ans.userAnswer);
       state.resultDetail = await LocalDB.correctQuestionFromResult(a, ans, updated, reGraded);
       await refreshData();
-      showToast(`✅ 已更正題庫並重算總分（目前 ${state.resultDetail.attempt.percentage} 分）`);
+      showToast(`${state.resultDetail.message}（目前 ${state.resultDetail.attempt.percentage} 分）`);
       render();
     });
   };
@@ -1769,7 +1769,7 @@ function renderSettings(el) {
       </div>
     </div>
 
-    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.8.0 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
+    <div class="muted small" style="text-align:center;">手機刷題不求人 Web PWA v1.8.1 · MIT 開源 · 純本機零後端架構<br/>本工具僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。</div>
   `;
 
   $('#btn-set-back').onclick = () => navigate('home');

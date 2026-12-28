@@ -464,6 +464,55 @@ function bigramOverlap(a, b) {
 }
 
 // ---- Mock Exam Generator (Shuffles Single & Multi-Select accurately) ----
+// originKey identifies one imported question. optionOrder maps each displayed slot back
+// to the original, e.g. CAB means the current A belongs in original slot C.
+const identity = n => Array.from({ length: n }, (_, i) => String.fromCharCode(65 + i)).join('');
+
+export function legacyOrder(copy, original) {
+  const crop = copy.sourceImages?.find(img => img.isCrop)?.dataUrl;
+  if (crop) {
+    if (!original.sourceImages?.some(img => img.isCrop && img.dataUrl === crop)) return null;
+  } else {
+    if (copy.type !== original.type || copy.prompt.trim() !== original.prompt.trim()) return null;
+    if (copy.sourceRawText && copy.sourceRawText !== original.sourceRawText) return null;
+  }
+  const options = original.options || [];
+  const current = copy.options || [];
+  if (current.length !== options.length || new Set(options).size !== options.length ||
+      new Set(current).size !== options.length || current.some(o => !options.includes(o))) return null;
+  return current.map(o => String.fromCharCode(65 + options.indexOf(o))).join('');
+}
+
+export function projectCorrection(before, edit, bank) {
+  const old = before.optionOrder ?? identity(before.options.length);
+  if (typeof old !== 'string' || [...old].sort().join('') !== identity(before.options.length) ||
+      before.options.length !== bank.options.length) return null;
+  const size = edit.options.length;
+  const slots = old.slice(0, size) + identity(size).slice(old.length);
+  const sorted = [...slots].sort();
+  const order = [...slots].map(s => String.fromCharCode(65 + sorted.indexOf(s))).join('');
+  const structural = size !== old.length || before.type !== edit.type;
+  const legacy = before.originKey == null;
+  const original = { ...bank };
+  for (const key of ['type', 'prompt', 'keywords', 'explanation']) {
+    if (legacy || JSON.stringify(before[key]) !== JSON.stringify(edit[key])) original[key] = edit[key];
+  }
+  original.options = sorted.map((slot, i) => {
+    const idx = slots.indexOf(slot);
+    return structural || legacy || before.options[idx] !== edit.options[idx] ? edit.options[idx] : bank.options[i];
+  });
+  if (structural || legacy || before.correctAnswer !== edit.correctAnswer) {
+    original.correctAnswer = edit.correctAnswer;
+    if (QUESTION_TYPES[edit.type]?.hasOptions && edit.correctAnswer) {
+      const letters = normalizeAnswerForType(edit.type, edit.correctAnswer).split(',');
+      const mapped = letters.map(l => l.length === 1 ? order[l.charCodeAt(0) - 65] : null);
+      if (mapped.some(l => !l)) return null;
+      original.correctAnswer = [...new Set(mapped)].sort().join(',');
+    }
+  }
+  return { original, order };
+}
+
 export function buildOfflineMockDrafts(pool, { targetCount, allowedTypes, shuffleQuestions, shuffleOptions }) {
   let list = pool.filter((q) => allowedTypes.has(q.type));
   if (shuffleQuestions) list = shuffleArray(list);
@@ -490,9 +539,11 @@ export function buildOfflineMockDrafts(pool, { targetCount, allowedTypes, shuffl
         const pos = indexed.findIndex((x) => x.idx === oi);
         if (pos >= 0) newAns = String.fromCharCode(65 + pos);
       }
-      return { ...q, options: newOptions, correctAnswer: newAns };
+      const old = q.optionOrder ?? identity(opts.length);
+      const optionOrder = indexed.map(x => old[x.idx] || '?').join('');
+      return { ...q, originKey: q.originKey ?? null, optionOrder, options: newOptions, correctAnswer: newAns };
     }
-    return { ...q };
+    return { ...q, originKey: q.originKey ?? null };
   });
 }
 

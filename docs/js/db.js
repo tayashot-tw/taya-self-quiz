@@ -1,7 +1,11 @@
 // 100% Local IndexedDB Storage for ExamLens PWA (Zero Backend, Zero Cloud Upload)
 
+import { bankQuestions, legacyOrder, projectCorrection } from './parser.js';
+
+const isBank = type => !type || type === 'SCANNED' || type === 'SAMPLE';
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join('');
 const DB_NAME = 'ExamLensLocalDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -15,6 +19,21 @@ function openDb() {
         const qs = db.createObjectStore('questions', { keyPath: 'id', autoIncrement: true });
         qs.createIndex('examId', 'examId', { unique: false });
       }
+      const qs = req.transaction.objectStore('questions');
+      if (!qs.indexNames.contains('originKey')) qs.createIndex('originKey', 'originKey', { unique: false });
+      if (e.oldVersion === 1) {
+        const exams = req.transaction.objectStore('exams').getAll();
+        exams.onsuccess = () => {
+          const ids = new Set(exams.result.filter(ex => isBank(ex.sourceType)).map(ex => ex.id));
+          const cursor = qs.openCursor();
+          cursor.onsuccess = () => {
+            const row = cursor.result;
+            if (!row) return;
+            row.update({ ...row.value, originKey: ids.has(row.value.examId) ? newKey() : null });
+            row.continue();
+          };
+        };
+      }
       if (!db.objectStoreNames.contains('attempts')) {
         db.createObjectStore('attempts', { keyPath: 'id', autoIncrement: true });
       }
@@ -27,7 +46,12 @@ function openDb() {
         wr.createIndex('fingerprint', 'fingerprint', { unique: true });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    req.onblocked = () => alert("題庫升級中，請先關閉其他刷題分頁，再回到本頁。");
     req.onerror = () => reject(req.error);
   });
 }
@@ -38,11 +62,12 @@ function txRun(storeNames, mode, fn) {
       new Promise((resolve, reject) => {
         const tx = db.transaction(storeNames, mode);
         let result;
-        tx.oncomplete = () => resolve(result);
+        tx.oncomplete = () => { db.close(); resolve(result); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
         tx.onerror = () => reject(tx.error);
         Promise.resolve(fn(tx))
           .then((r) => { result = r; })
-          .catch(reject);
+          .catch(error => { tx.abort(); reject(error); });
       })
   );
 }
@@ -59,6 +84,84 @@ export function fingerprintOf(type, prompt) {
     .toLowerCase()
     .replace(/[\s\p{P}，。！？、：；（）【】「」『』]/gu, '');
   return `${type}:${norm}`;
+}
+
+function remapBackupKeys(questions) {
+  // Never associate an imported copy with an unrelated question in the destination DB.
+  const keys = new Map();
+  for (const q of questions) {
+    if (!q.originKey) {
+      q.originKey ??= null;
+      continue;
+    }
+    if (!keys.has(q.originKey)) keys.set(q.originKey, newKey());
+    q.originKey = keys.get(q.originKey);
+  }
+}
+
+async function writeCorrection(tx, current, before, draft) {
+  const questions = tx.objectStore('questions');
+  const exams = tx.objectStore('exams');
+  const edited = current && {
+    ...current, type: draft.type, prompt: draft.prompt.trim(), options: draft.options || [],
+    correctAnswer: draft.correctAnswer.trim(), keywords: draft.keywords || [],
+    explanation: (draft.explanation || '').trim()
+  };
+  if (current && isBank((await reqPromise(exams.get(current.examId)))?.sourceType)) {
+    await reqPromise(questions.put(edited));
+    return { message: '已更新原始題庫', originKey: current.originKey, optionOrder: null };
+  }
+  const key = before.originKey;
+  if (key !== '') {
+    const candidates = key == null ? await reqPromise(questions.getAll())
+      : await reqPromise(questions.index('originKey').getAll(key));
+    const originals = bankQuestions(await reqPromise(exams.getAll()), candidates);
+    const matches = key == null
+      ? originals.map(q => [q, legacyOrder(before, q)]).filter(([, order]) => order !== null)
+      : originals.map(q => [q, before.optionOrder]);
+    if (matches.length === 1) {
+      const [root, optionOrder] = matches[0];
+      const projection = projectCorrection({ ...before, optionOrder }, draft, root);
+      if (projection) {
+        await reqPromise(questions.put(projection.original));
+        const link = { originKey: root.originKey, optionOrder: projection.order };
+        if (edited) await reqPromise(questions.put({ ...edited, ...link }));
+        return { message: '已同步更正原始題庫', ...link };
+      }
+    }
+  }
+  if (edited) await reqPromise(questions.put(edited));
+  const reason = key === '' ? '此題為獨立題目' : '無法確認原題或選項順序，請至原卷核對';
+  return { message: `只更新${current ? '本卷' : '本次作答'}。${reason}`, originKey: key, optionOrder: before.optionOrder };
+}
+
+async function syncWrong(tx, before, draft, reGraded) {
+  const store = tx.objectStore('wrongRecords');
+  const index = store.index('fingerprint');
+  const oldFp = fingerprintOf(before.type, before.prompt);
+  const newFp = fingerprintOf(draft.type, draft.prompt.trim());
+  const existing = await reqPromise(index.get(oldFp));
+  if (!existing) return;
+  if (reGraded?.isCorrect) {
+    await reqPromise(store.delete(existing.id));
+    return;
+  }
+  const target = oldFp !== newFp && await reqPromise(index.get(newFp));
+  if (target) {
+    await reqPromise(store.put({
+      ...target, wrongCount: (target.wrongCount || 1) + (existing.wrongCount || 1),
+      lastWrongAt: Math.max(target.lastWrongAt, existing.lastWrongAt),
+      mastered: target.mastered && existing.mastered
+    }));
+    await reqPromise(store.delete(existing.id));
+  } else {
+    await reqPromise(store.put({
+      ...existing, fingerprint: newFp, questionType: draft.type, prompt: draft.prompt.trim(),
+      options: draft.options || [], correctAnswer: draft.correctAnswer.trim(),
+      keywords: draft.keywords || [], explanation: (draft.explanation || '').trim(),
+      lastUserAnswer: reGraded?.userAnswer ?? existing.lastUserAnswer
+    }));
+  }
 }
 
 export const LocalDB = {
@@ -95,6 +198,8 @@ export const LocalDB = {
           qStore.add({
             examId,
             orderIndex: i,
+            originKey: isBank(sourceType) ? (d.originKey || newKey()) : (d.originKey === undefined ? '' : d.originKey),
+            optionOrder: isBank(sourceType) ? null : d.optionOrder ?? null,
             type: d.type,
             prompt: (d.prompt || '').trim(),
             options: (d.options || []).map((o) => o.trim()).filter(Boolean),
@@ -112,6 +217,7 @@ export const LocalDB = {
 
   async appendDraftsToExam(examId, drafts) {
     const existing = await this.getQuestionsForExam(examId);
+    const exam = await this.getExam(examId);
     const startOrder = existing.length ? Math.max(...existing.map((q) => q.orderIndex || 0)) + 1 : 0;
     return txRun(['questions'], 'readwrite', async (tx) => {
       const qStore = tx.objectStore('questions');
@@ -121,6 +227,7 @@ export const LocalDB = {
           qStore.add({
             examId,
             orderIndex: startOrder + i,
+            originKey: isBank(exam.sourceType) ? newKey() : '',
             type: d.type,
             prompt: (d.prompt || '').trim(),
             options: (d.options || []).map((o) => o.trim()).filter(Boolean),
@@ -137,7 +244,13 @@ export const LocalDB = {
   },
 
   async updateQuestion(question) {
-    return txRun(['questions'], 'readwrite', (tx) => reqPromise(tx.objectStore('questions').put(question)));
+    return txRun(['exams', 'questions', 'wrongRecords'], 'readwrite', async tx => {
+      const current = await reqPromise(tx.objectStore('questions').get(question.id));
+      if (!current) throw new Error('找不到要修改的題目');
+      const result = await writeCorrection(tx, current, current, question);
+      await syncWrong(tx, current, question);
+      return result.message;
+    });
   },
 
   async deleteQuestion(questionId) {
@@ -192,6 +305,7 @@ export const LocalDB = {
           aaStore.add({
             attemptId,
             questionId: q.id,
+            originKey: q.originKey, optionOrder: q.optionOrder,
             questionOrder: i,
             questionType: q.type,
             prompt: q.prompt,
@@ -266,50 +380,19 @@ export const LocalDB = {
   },
 
   async correctQuestionFromResult(attempt, answer, draft, reGraded) {
-    return txRun(['questions', 'wrongRecords', 'attemptAnswers', 'attempts'], 'readwrite', async (tx) => {
-      const qStore = tx.objectStore('questions');
-      const bankQ = await reqPromise(qStore.get(answer.questionId));
-      if (bankQ) {
-        await reqPromise(
-          qStore.put({
-            ...bankQ,
-            type: draft.type,
-            prompt: draft.prompt.trim(),
-            options: draft.options || [],
-            correctAnswer: draft.correctAnswer.trim(),
-            keywords: draft.keywords || [],
-            explanation: (draft.explanation || '').trim()
-          })
-        );
-      }
-
-      const wrStore = tx.objectStore('wrongRecords');
-      const oldFp = fingerprintOf(answer.questionType, answer.prompt);
-      const newFp = fingerprintOf(draft.type, draft.prompt.trim());
-      const existingWr = await reqPromise(wrStore.index('fingerprint').get(oldFp));
-      if (existingWr) {
-        if (reGraded.isCorrect) {
-          await reqPromise(wrStore.delete(existingWr.id));
-        } else {
-          await reqPromise(
-            wrStore.put({
-              ...existingWr,
-              fingerprint: newFp,
-              questionType: draft.type,
-              prompt: draft.prompt.trim(),
-              options: draft.options || [],
-              correctAnswer: draft.correctAnswer.trim(),
-              keywords: draft.keywords || [],
-              explanation: (draft.explanation || '').trim()
-            })
-          );
-        }
-      }
-
+    return txRun(['exams', 'questions', 'wrongRecords', 'attemptAnswers', 'attempts'], 'readwrite', async (tx) => {
+      const q = await reqPromise(tx.objectStore('questions').get(answer.questionId));
+      const current = q?.examId === attempt.examId ? q : null;
+      const before = {
+        ...answer, type: answer.questionType, originKey: answer.originKey ?? current?.originKey,
+        optionOrder: answer.optionOrder ?? current?.optionOrder
+      };
+      const outcome = await writeCorrection(tx, current, before, draft);
+      await syncWrong(tx, before, draft, reGraded);
       const aaStore = tx.objectStore('attemptAnswers');
       await reqPromise(
         aaStore.put({
-          ...answer,
+          ...answer, originKey: outcome.originKey, optionOrder: outcome.optionOrder,
           questionType: draft.type,
           prompt: draft.prompt.trim(),
           options: draft.options || [],
@@ -334,15 +417,15 @@ export const LocalDB = {
         percentage: Math.max(0, Math.min(100, Math.round(earnedPoints)))
       };
       await reqPromise(tx.objectStore('attempts').put(updatedAttempt));
-      return { attempt: updatedAttempt, answers: allAns };
+      return { attempt: updatedAttempt, answers: allAns, message: outcome.message };
     });
   },
 
-  async getRecentWrongCandidates(recentCount, allowedTypes, excludeMastered) {
+  async getRecentWrongCandidates(recentCount, allowedTypes, excludeMastered, cache = {}) {
     const [attempts, allAnswers, wrongRecords] = await Promise.all([
-      this.getAll('attempts'),
+      cache.attempts ?? this.getAll('attempts'),
       this.getAll('attemptAnswers'),
-      this.getAll('wrongRecords')
+      cache.wrongRecords ?? this.getAll('wrongRecords')
     ]);
     attempts.sort((a, b) => b.finishedAt - a.finishedAt);
     const selectedAttempts = recentCount > 0 ? attempts.slice(0, recentCount) : attempts;
@@ -352,15 +435,29 @@ export const LocalDB = {
     );
 
     const wrongAns = allAnswers
-      .filter((a) => idSet.has(a.attemptId) && !a.isCorrect && allowedTypes.has(a.questionType))
+      .filter((a) => idSet.has(a.attemptId) && !a.isCorrect)
       .sort((a, b) => b.answeredAt - a.answeredAt);
 
+    if (!wrongAns.length) return [];
+    const [exams, questions] = await Promise.all([
+      cache.exams ?? this.getAll('exams'), cache.questions ?? this.getAll('questions')
+    ]);
+    const byId = new Map(questions.map(q => [q.id, q]));
+    const roots = new Map();
+    for (const q of bankQuestions(exams, questions)) {
+      roots.set(q.originKey, roots.has(q.originKey) ? null : q);
+    }
     const seen = new Map();
     for (const a of wrongAns) {
-      const fp = fingerprintOf(a.questionType, a.prompt);
-      if (excludeMastered && masteredSet.has(fp)) continue;
-      if (!seen.has(fp)) {
-        seen.set(fp, {
+      const current = byId.get(a.questionId);
+      const key = a.originKey ?? current?.originKey;
+      const latest = (key && roots.get(key)) || current;
+      const type = latest?.type ?? a.questionType;
+      if (!allowedTypes.has(type)) continue;
+      const fp = fingerprintOf(type, latest?.prompt ?? a.prompt);
+      if (!masteredSet.has(fp) && !seen.has(fp)) {
+        seen.set(fp, latest || {
+          originKey: key ?? null, optionOrder: a.optionOrder,
           type: a.questionType,
           prompt: a.prompt,
           options: a.options || [],
@@ -412,7 +509,7 @@ export const LocalDB = {
     return JSON.stringify(
       {
         app: 'TayaSelfQuiz',
-        version: '1.7.2',
+        version: '1.8.1',
         includesImages: true,
         exportedAt: Date.now(),
         exams,
@@ -431,6 +528,7 @@ export const LocalDB = {
     if (!data || !Array.isArray(data.exams) || !Array.isArray(data.questions)) {
       throw new Error('無效的題庫備份檔格式');
     }
+    remapBackupKeys(data.questions);
     let importedExams = 0;
     for (const ex of data.exams) {
       const qs = data.questions.filter((q) => q.examId === ex.id);
@@ -481,6 +579,7 @@ export const LocalDB = {
       return list;
     };
 
+    remapBackupKeys(data.questions);
     let importedExams = 0;
     let importedQuestions = 0;
     for (const ex of data.exams) {

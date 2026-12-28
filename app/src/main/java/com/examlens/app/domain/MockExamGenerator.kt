@@ -2,7 +2,6 @@ package com.examlens.app.domain
 
 import com.examlens.app.data.model.QuestionDraft
 import com.examlens.app.data.model.ExamEntity
-import com.examlens.app.data.model.ExamSourceType
 import com.examlens.app.data.model.QuestionEntity
 import com.examlens.app.data.model.QuestionType
 import kotlin.random.Random
@@ -15,7 +14,7 @@ object MockExamGenerator {
 
     // Derived papers keep their snapshots for replay, but never feed the whole bank again.
     fun bankQuestions(exams: List<ExamEntity>, questions: List<QuestionEntity>): List<QuestionEntity> {
-        val bankIds = exams.filter { it.sourceType == ExamSourceType.SCANNED || it.sourceType == ExamSourceType.SAMPLE }
+        val bankIds = exams.filter { it.sourceType.isBank }
             .mapTo(hashSetOf()) { it.id }
         return questions.filter { it.examId in bankIds }
     }
@@ -51,6 +50,8 @@ object MockExamGenerator {
                     keywords = keywords,
                     explanation = q.explanation,
                     sourceImagePaths = srcImages,
+                    originKey = q.originKey,
+                    optionOrder = q.optionOrder,
                     sourceRawText = q.sourceRawText
                 )
             }
@@ -93,6 +94,8 @@ object MockExamGenerator {
             type = q.type,
             prompt = q.prompt,
             options = newOptions,
+            originKey = q.originKey,
+            optionOrder = QuestionOrigin.shuffle(q.optionOrder, indexed.map { it.first }),
             correctAnswer = newCorrectAnswer,
             keywords = keywords,
             explanation = q.explanation,

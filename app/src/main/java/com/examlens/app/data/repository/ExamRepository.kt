@@ -1,6 +1,10 @@
 package com.examlens.app.data.repository
 
-import com.examlens.app.data.db.ExamDao
+import androidx.room.withTransaction
+import com.examlens.app.data.db.ExamDatabase
+import com.examlens.app.domain.MockExamGenerator
+import com.examlens.app.domain.QuestionOrigin
+import java.util.UUID
 import com.examlens.app.data.model.AttemptAnswerEntity
 import com.examlens.app.data.model.AttemptEntity
 import com.examlens.app.data.model.ExamEntity
@@ -16,9 +20,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 
 class ExamRepository(
-    private val dao: ExamDao,
+    private val database: ExamDatabase,
     private val gson: Gson = Gson()
 ) {
+    private val dao = database.examDao()
     val examsFlow: Flow<List<ExamEntity>> = dao.observeAllExams()
     val allQuestionsFlow: Flow<List<QuestionEntity>> = dao.observeAllQuestions()
     val attemptsFlow: Flow<List<AttemptEntity>> = dao.observeAllAttempts()
@@ -60,6 +65,9 @@ class ExamRepository(
                 correctAnswer = draft.correctAnswer.trim(),
                 keywordsJson = encodeList(draft.keywords.map { it.trim() }.filter { it.isNotEmpty() }),
                 explanation = draft.explanation.trim(),
+                originKey = if (sourceType.isBank) draft.originKey?.takeIf { it.isNotBlank() }
+                    ?: UUID.randomUUID().toString() else draft.originKey,
+                optionOrder = if (sourceType.isBank) null else draft.optionOrder,
                 sourceImagePathsJson = encodeList(draft.sourceImagePaths),
                 sourceRawText = draft.sourceRawText
             )
@@ -80,6 +88,7 @@ class ExamRepository(
 
     suspend fun appendDraftsToExam(examId: Long, drafts: List<QuestionDraft>): Int {
         if (drafts.isEmpty()) return 0
+        val sourceType = checkNotNull(dao.getExamById(examId)).sourceType
         val startOrder = (dao.getMaxOrderIndex(examId) ?: -1) + 1
         val entities = drafts.mapIndexed { idx, draft ->
             QuestionEntity(
@@ -91,6 +100,9 @@ class ExamRepository(
                 correctAnswer = draft.correctAnswer.trim(),
                 keywordsJson = encodeList(draft.keywords.map { it.trim() }.filter { it.isNotEmpty() }),
                 explanation = draft.explanation.trim(),
+                originKey = if (sourceType.isBank) draft.originKey?.takeIf { it.isNotBlank() }
+                    ?: UUID.randomUUID().toString() else draft.originKey,
+                optionOrder = if (sourceType.isBank) null else draft.optionOrder,
                 sourceImagePathsJson = encodeList(draft.sourceImagePaths),
                 sourceRawText = draft.sourceRawText
             )
@@ -99,17 +111,94 @@ class ExamRepository(
         return entities.size
     }
 
-    suspend fun updateQuestion(existing: QuestionEntity, draft: QuestionDraft) {
-        dao.updateQuestion(
-            existing.copy(
-                type = draft.type,
-                prompt = draft.prompt.trim(),
-                optionsJson = encodeList(draft.options.map { it.trim() }.filter { it.isNotEmpty() }),
-                correctAnswer = draft.correctAnswer.trim(),
-                keywordsJson = encodeList(draft.keywords.map { it.trim() }.filter { it.isNotEmpty() }),
-                explanation = draft.explanation.trim()
-            )
-        )
+    private fun QuestionEntity.toDraft() = QuestionDraft(
+        type = type, prompt = prompt, options = decodeList(optionsJson), correctAnswer = correctAnswer,
+        keywords = decodeList(keywordsJson), explanation = explanation,
+        sourceImagePaths = decodeList(sourceImagePathsJson), sourceRawText = sourceRawText,
+        originKey = originKey, optionOrder = optionOrder
+    )
+
+    private fun QuestionEntity.edited(d: QuestionDraft) = copy(
+        type = d.type, prompt = d.prompt.trim(), optionsJson = encodeList(d.options),
+        correctAnswer = d.correctAnswer.trim(), keywordsJson = encodeList(d.keywords),
+        explanation = d.explanation.trim()
+    )
+
+    private fun AttemptAnswerEntity.snapshot(current: QuestionEntity?) = QuestionDraft(
+        type = questionType, prompt = prompt, options = decodeList(optionsJson),
+        correctAnswer = correctAnswer, keywords = decodeList(keywordsJson), explanation = explanation,
+        sourceImagePaths = decodeList(sourceImagePathsJson), sourceRawText = sourceRawText,
+        originKey = originKey ?: current?.originKey, optionOrder = optionOrder ?: current?.optionOrder
+    )
+
+    data class EditOutcome(val message: String, val key: String?, val order: String?)
+
+    // Both entry points run this in the same transaction as the score and wrong-book writes.
+    private suspend fun writeCorrection(
+        current: QuestionEntity?, before: QuestionDraft, draft: QuestionDraft
+    ): EditOutcome {
+        val edited = current?.edited(draft)
+        val key = before.originKey
+        if (edited != null && dao.getExamById(edited.examId)?.sourceType?.isBank == true) {
+            dao.updateQuestion(edited)
+            return EditOutcome("已更新原始題庫", edited.originKey, null)
+        }
+        val match = when (key) {
+            "" -> null // Independent question, including a newly generated AI variant.
+            null -> MockExamGenerator.bankQuestions(dao.getAllExams(), dao.getAllQuestions())
+                .mapNotNull { q -> QuestionOrigin.legacyOrder(before, q.toDraft())?.let { q to it } }
+                .singleOrNull()
+            else -> dao.findOriginals(key).singleOrNull()?.let { it to before.optionOrder }
+        }
+        if (match != null) {
+            val (root, order) = match
+            val projected = QuestionOrigin.project(before.copy(optionOrder = order), draft, root.toDraft())
+            if (projected != null) {
+                dao.updateQuestion(root.edited(projected.original))
+                if (edited != null) dao.updateQuestion(edited.copy(originKey = root.originKey, optionOrder = projected.order))
+                return EditOutcome("已同步更正原始題庫", root.originKey, projected.order)
+            }
+        }
+        if (edited != null) dao.updateQuestion(edited)
+        val scope = if (edited == null) "本次作答" else "本卷"
+        val reason = if (key == "") "此題為獨立題目" else "無法確認原題或選項順序，請至原卷核對"
+        return EditOutcome("只更新$scope。$reason", key, before.optionOrder)
+    }
+
+    suspend fun updateQuestion(existing: QuestionEntity, draft: QuestionDraft): EditOutcome =
+        database.withTransaction {
+            val current = checkNotNull(dao.getQuestionById(existing.id))
+            val outcome = writeCorrection(current, existing.toDraft(), draft)
+            syncWrong(existing.type, existing.prompt, draft, null)
+            outcome
+        }
+
+    private suspend fun syncWrong(
+        previousType: QuestionType, previousPrompt: String, draft: QuestionDraft, reGraded: GradedItemResult?
+    ) {
+        val oldFp = fingerprintOf(previousType, previousPrompt)
+        val newFp = fingerprintOf(draft.type, draft.prompt.trim())
+        val wrong = dao.getWrongRecordByFingerprint(oldFp) ?: return
+        if (reGraded?.isCorrect == true) {
+            dao.deleteWrongRecord(wrong.id)
+            return
+        }
+        val target = if (newFp == oldFp) null else dao.getWrongRecordByFingerprint(newFp)
+        if (target != null) {
+            dao.upsertWrongRecord(target.copy(
+                wrongCount = target.wrongCount + wrong.wrongCount,
+                lastWrongAt = maxOf(target.lastWrongAt, wrong.lastWrongAt),
+                mastered = target.mastered && wrong.mastered
+            ))
+            dao.deleteWrongRecord(wrong.id)
+            return
+        }
+        dao.upsertWrongRecord(wrong.copy(
+            fingerprint = newFp, questionType = draft.type, prompt = draft.prompt.trim(),
+            optionsJson = encodeList(draft.options), correctAnswer = draft.correctAnswer.trim(),
+            keywordsJson = encodeList(draft.keywords), explanation = draft.explanation.trim(),
+            lastUserAnswer = reGraded?.userAnswer ?: wrong.lastUserAnswer
+        ))
     }
 
     suspend fun deleteQuestion(questionId: Long) {
@@ -173,6 +262,8 @@ class ExamRepository(
             AttemptAnswerEntity(
                 attemptId = attemptId,
                 questionId = r.question.id,
+                originKey = r.question.originKey,
+                optionOrder = r.question.optionOrder,
                 questionOrder = idx,
                 questionType = r.question.type,
                 prompt = r.question.prompt,
@@ -240,50 +331,16 @@ class ExamRepository(
         answer: AttemptAnswerEntity,
         draft: QuestionDraft,
         reGraded: GradedItemResult
-    ): Pair<AttemptEntity, List<AttemptAnswerEntity>> {
-        val optionsJson = encodeList(draft.options.map { it.trim() }.filter { it.isNotEmpty() })
-        val keywordsJson = encodeList(draft.keywords.map { it.trim() }.filter { it.isNotEmpty() })
+    ): Triple<AttemptEntity, List<AttemptAnswerEntity>, String> = database.withTransaction {
+        val optionsJson = encodeList(draft.options)
+        val keywordsJson = encodeList(draft.keywords)
+        val current = dao.getQuestionById(answer.questionId)?.takeIf { it.examId == attempt.examId }
+        val outcome = writeCorrection(current, answer.snapshot(current), draft)
+        syncWrong(answer.questionType, answer.prompt, draft, reGraded)
 
-        // 1. Update question in the Question Bank (questions table)
-        val bankQuestion = dao.getQuestionById(answer.questionId)
-        if (bankQuestion != null) {
-            dao.updateQuestion(
-                bankQuestion.copy(
-                    type = draft.type,
-                    prompt = draft.prompt.trim(),
-                    optionsJson = optionsJson,
-                    correctAnswer = draft.correctAnswer.trim(),
-                    keywordsJson = keywordsJson,
-                    explanation = draft.explanation.trim()
-                )
-            )
-        }
-
-        // 2. Sync Wrong Book record if present
-        val oldFp = fingerprintOf(answer.questionType, answer.prompt)
-        val newFp = fingerprintOf(draft.type, draft.prompt.trim())
-        val existingWrong = dao.getWrongRecordByFingerprint(oldFp)
-        if (existingWrong != null) {
-            if (reGraded.isCorrect) {
-                // User's answer was actually right once the bank typo was fixed!
-                dao.deleteWrongRecord(existingWrong.id)
-            } else {
-                dao.upsertWrongRecord(
-                    existingWrong.copy(
-                        fingerprint = newFp,
-                        questionType = draft.type,
-                        prompt = draft.prompt.trim(),
-                        optionsJson = optionsJson,
-                        correctAnswer = draft.correctAnswer.trim(),
-                        keywordsJson = keywordsJson,
-                        explanation = draft.explanation.trim()
-                    )
-                )
-            }
-        }
-
-        // 3. Update this attempt answer with corrected text & re-graded score
         val updatedAnswer = answer.copy(
+            originKey = outcome.key,
+            optionOrder = outcome.order,
             questionType = draft.type,
             prompt = draft.prompt.trim(),
             optionsJson = optionsJson,
@@ -296,7 +353,7 @@ class ExamRepository(
         )
         dao.updateAttemptAnswer(updatedAnswer)
 
-        // 4. Recalculate attempt total score
+        // Recalculate this attempt only.
         val allAnswers = dao.getAnswersForAttempt(attempt.id)
         val total = allAnswers.size.coerceAtLeast(1)
         val correctCount = allAnswers.count { it.isCorrect }
@@ -308,7 +365,7 @@ class ExamRepository(
             percentage = percentage
         )
         dao.updateAttempt(updatedAttempt)
-        return updatedAttempt to allAnswers
+        Triple(updatedAttempt, allAnswers, outcome.message)
     }
 
     suspend fun getAttemptWithAnswers(attemptId: Long): Pair<AttemptEntity, List<AttemptAnswerEntity>>? {
@@ -336,28 +393,25 @@ class ExamRepository(
         if (attempts.isEmpty()) return emptyList()
 
         val wrongAnswers = dao.getWrongAnswersForAttempts(attempts.map { it.id })
-        val seen = linkedMapOf<String, AttemptAnswerEntity>()
+        if (wrongAnswers.isEmpty()) return emptyList()
+        // Resolve the current text before filtering and deduplicating. One renamed question
+        // can appear under several older prompts in the immutable attempt history.
+        val questions = dao.getAllQuestions()
+        val byId = questions.associateBy { it.id }
+        val roots = MockExamGenerator.bankQuestions(dao.getAllExams(), questions).groupBy { it.originKey }
+        val seen = linkedMapOf<String, QuestionDraft>()
         for (ans in wrongAnswers) {
-            if (ans.questionType !in allowedTypes) continue
-            val fp = fingerprintOf(ans.questionType, ans.prompt)
-            if (excludeMastered && fp in allMasteredFingerprints) continue
-            if (fp !in seen) {
-                seen[fp] = ans
-            }
+            val current = byId[ans.questionId]
+            val key = ans.originKey ?: current?.originKey
+            val root = if (!key.isNullOrBlank()) roots[key]?.singleOrNull() else null
+            val latest = root ?: current
+            val type = latest?.type ?: ans.questionType
+            if (type !in allowedTypes) continue
+            val fp = fingerprintOf(type, latest?.prompt ?: ans.prompt)
+            if (fp in allMasteredFingerprints) continue
+            seen.getOrPut(fp) { latest?.toDraft() ?: ans.snapshot(null) }
         }
-
-        return seen.values.map { ans ->
-            QuestionDraft(
-                type = ans.questionType,
-                prompt = ans.prompt,
-                options = decodeList(ans.optionsJson),
-                correctAnswer = ans.correctAnswer,
-                keywords = decodeList(ans.keywordsJson),
-                explanation = ans.explanation,
-                sourceImagePaths = decodeList(ans.sourceImagePathsJson),
-                sourceRawText = ans.sourceRawText
-            )
-        }
+        return seen.values.toList()
     }
 
     suspend fun setWrongRecordMastered(id: Long, mastered: Boolean) {

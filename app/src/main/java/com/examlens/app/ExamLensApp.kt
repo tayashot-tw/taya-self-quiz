@@ -34,7 +34,7 @@ class ExamLensApp : Application() {
     override fun onCreate() {
         super.onCreate()
         database = ExamDatabase.getInstance(this)
-        repository = ExamRepository(database.examDao())
+        repository = ExamRepository(database)
         preferences = AppPreferences(this)
         documentExtractor = DocumentTextExtractor(this)
         ocrEngine = OcrEngine()

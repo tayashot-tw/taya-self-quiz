@@ -813,7 +813,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "手機刷題不求人 v1.8.0（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
+            text = "手機刷題不求人 v1.8.1（MIT 開源授權）\n僅供個人學習複習，匯入考卷請遵守著作權及單位資安規範。",
             fontSize = 11.sp,
             color = TextSecondary,
             modifier = Modifier.align(Alignment.CenterHorizontally)
